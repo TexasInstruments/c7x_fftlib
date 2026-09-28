@@ -10,7 +10,6 @@
 #include <math.h>
 
 #include "FFTLIB_fft1d_i32fc_c32fc_o32fc.h"
-#include "FFTLIB_fft1d_i32fc_c32fc_o32fc_cn.h"
 #include "FFTLIB_fft1d_i32fc_c32fc_o32fc_idat.h"
 
 #if defined(__C7504__) || defined(__C7524__)
@@ -24,9 +23,6 @@ __attribute__((section(".ddrData"), aligned(64))) int8_t  ddrBuffer[2048 * 1024]
 #endif
 
 int16_t volatile volatileSum = 0;
-
-#pragma DATA_SECTION(FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock, ".pinit")
-uint8_t FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock[FFTLIB_FFT1D_I32FC_C32FC_O32FC_PBLOCK_SIZE];
 
 void tw_gen(FFTLIB_F32 *pW, int32_t numPoints)
 {
@@ -103,6 +99,7 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
    uint32_t                              testNum = 0;     // test case id
    int32_t                               currentTestFail; // status of current test case
    int32_t                               fail = 0;        // fail flag
+   FFTLIB_fft1d_i32fc_c32fc_o32fc_InitArgs kerInitArgs;
 
    fft1d_i32fc_c32fc_o32fc_getTestParams(&prm, &test_cases);
 
@@ -129,6 +126,9 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
       testNum   = prm[tpi].testID;
       numPoints = prm[tpi].numPoints;
 
+      int32_t             handleSize = FFTLIB_fft1d_i32fc_c32fc_o32fc_getHandleSize(&kerInitArgs);
+      FFTLIB_kernelHandle handle     = malloc(handleSize);
+
       pX = (FFTLIB_F32 *) TI_memalign(128,                                 /* pX is required to be*/
                                       numPoints * 2 * sizeof(FFTLIB_F32)); /* 16-byte aligned for
                                                                             * streaming engine use
@@ -143,7 +143,7 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
       pYCn = pXCn + numPoints * 2 * sizeof(FFTLIB_F32);
       /* pYCn = (FFTLIB_F32 *) malloc (numPoints * 2 * sizeof (FFTLIB_F32)); */
 
-      if (pX && pY && pW && pYCn) {
+      if (handle && pX && pY && pW && pYCn) {
          FFTLIB_bufParams1D_t bufParamsData;
 
          TI_fillBuffer(prm[tpi].testPattern, 0, pX, prm[tpi].staticIn0, numPoints * 2, 1, 1, sizeof(FFTLIB_F32),
@@ -156,17 +156,26 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
 
          tw_gen(pW, numPoints);
 
-         TI_profile_start(TI_PROFILE_KERNEL_INIT);
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_init((FFTLIB_F32 *) pX, &bufParamsData, (FFTLIB_F32 *) pW,
-                                                          &bufParamsData, (FFTLIB_F32 *) pY, &bufParamsData,
-                                                          FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         TI_profile_stop();
+         kerInitArgs.funcStyle = FFTLIB_FUNCTION_OPTIMIZED;
 
-         TI_profile_start(TI_PROFILE_KERNEL_OPT);
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_kernel((FFTLIB_F32 *) pX, &bufParamsData, (FFTLIB_F32 *) pW,
-                                                            &bufParamsData, (FFTLIB_F32 *) pY, &bufParamsData,
-                                                            FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         TI_profile_stop();
+         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsData, &bufParamsData,
+                                                                      &bufParamsData, &kerInitArgs);
+         if (status_opt == FFTLIB_SUCCESS) {
+            TI_profile_start(TI_PROFILE_KERNEL_INIT);
+            status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_init(handle, &bufParamsData, &bufParamsData, &bufParamsData,
+                                                             &kerInitArgs);
+            TI_profile_stop();
+         }
+
+         if (status_opt == FFTLIB_SUCCESS) {
+            status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_checkParams(handle, pX, pW, pY);
+         }
+
+         if (status_opt == FFTLIB_SUCCESS) {
+            TI_profile_start(TI_PROFILE_KERNEL_OPT);
+            status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec(handle, pX, pW, pY);
+            TI_profile_stop();
+         }
 
 #if (defined(RTL_TEST) || defined(QT_TEST) || defined(EVM_TEST))
 
@@ -179,10 +188,7 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
          {
             TI_profile_clear_cycle_count_single(TI_PROFILE_KERNEL_OPT_WARM);
             TI_profile_start(TI_PROFILE_KERNEL_OPT_WARM);
-            status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_kernel (
-                (FFTLIB_F32 *) pX, &bufParamsData, (FFTLIB_F32 *) pW,
-                &bufParamsData, (FFTLIB_F32 *) pY, &bufParamsData,
-                FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
+            status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec(handle, pX, pW, pY);
             TI_profile_stop();
          }
 
@@ -206,15 +212,16 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
           * it. */
          volatileSum = outSum;
          TI_profile_start(TI_PROFILE_KERNEL_OPT_WARMWRB);
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_kernel((FFTLIB_F32 *) pX, &bufParamsData, (FFTLIB_F32 *) pW,
-                                                            &bufParamsData, (FFTLIB_F32 *) pY, &bufParamsData,
-                                                            FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
+         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec(handle, pX, pW, pY);
          TI_profile_stop();
 #endif
 
+         /* Test _cn kernel */
+         kerInitArgs.funcStyle = FFTLIB_FUNCTION_NATC;
+         FFTLIB_fft1d_i32fc_c32fc_o32fc_init(handle, &bufParamsData, &bufParamsData, &bufParamsData, &kerInitArgs);
+
          TI_profile_start(TI_PROFILE_KERNEL_CN);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_cn((FFTLIB_F32 *) pXCn, &bufParamsData, (FFTLIB_F32 *) pW,
-                                                        &bufParamsData, (FFTLIB_F32 *) pYCn, &bufParamsData);
+         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec(handle, pXCn, pW, pYCn);
          TI_profile_stop();
 
          status_nat_vs_opt = TI_compare_mem_2D_float((void *) pY, (void *) pYCn, 0, (double) powf(2, -10),
@@ -255,6 +262,7 @@ int FFTLIB_fft1d_i32fc_c32fc_o32fc_d(uint32_t *pProfile, uint8_t LevelOfFeedback
       TI_align_free(pY);
       TI_align_free(pW);
       /* free (pYCn); */
+      free(handle);
    }
 
    /* Close results CSV */
@@ -286,111 +294,133 @@ int coverage_test_main()
    uint32_t       testNum   = 1000;
    int32_t        fail      = 0;
 
-   FFTLIB_bufParams1D_t bufParamsData;
+   FFTLIB_bufParams1D_t                    bufParamsData;
+   FFTLIB_fft1d_i32fc_c32fc_o32fc_InitArgs kerInitArgs;
    bufParamsData.dim_x     = dimX;
    bufParamsData.data_type = FFTLIB_FLOAT32;
+   kerInitArgs.funcStyle   = FFTLIB_FUNCTION_OPTIMIZED;
+
+   int32_t             handleSize = FFTLIB_fft1d_i32fc_c32fc_o32fc_getHandleSize(&kerInitArgs);
+   FFTLIB_kernelHandle handle     = malloc(handleSize);
 
    FFTLIB_F32 *pX = (FFTLIB_F32 *) TI_memalign(128, dimX * sizeof(FFTLIB_F32));
    FFTLIB_F32 *pW = (FFTLIB_F32 *) TI_memalign(128, dimX * sizeof(FFTLIB_F32));
    FFTLIB_F32 *pY = (FFTLIB_F32 *) TI_memalign(128, dimX * sizeof(FFTLIB_F32));
 
-   if (!pX || !pW || !pY) {
+   if (!handle || !pX || !pW || !pY) {
       sprintf(desc, "%s", "COVERAGE TEST - allocation failure");
       TI_profile_skip_test(desc);
+      free(handle);
       TI_align_free(pX);
       TI_align_free(pW);
       TI_align_free(pY);
       return 1;
    }
 
-   while (testNum <= 1010) {
-      FFTLIB_bufParams1D_t bufParamsX = bufParamsData;
-      FFTLIB_bufParams1D_t bufParamsW = bufParamsData;
-      FFTLIB_bufParams1D_t bufParamsY = bufParamsData;
-      FFTLIB_STATUS        status_opt = FFTLIB_SUCCESS, status_nat = FFTLIB_SUCCESS;
+   while (testNum <= 1015) {
+      FFTLIB_bufParams1D_t bufParamsX      = bufParamsData;
+      FFTLIB_bufParams1D_t bufParamsW      = bufParamsData;
+      FFTLIB_bufParams1D_t bufParamsY      = bufParamsData;
+      FFTLIB_STATUS        status          = FFTLIB_SUCCESS;
       int32_t              currentTestFail = 0;
 
       switch (testNum) {
       case 1000: /* NULL pX */
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(NULL, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(NULL, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_NULL_POINTER) || (status_nat != FFTLIB_ERR_NULL_POINTER)) ? 1 : 0;
+         status          = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_checkParams(handle, NULL, pW, pY);
+         currentTestFail = (status != FFTLIB_ERR_NULL_POINTER) ? 1 : 0;
          break;
       case 1001: /* NULL pW */
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, NULL, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, NULL, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_NULL_POINTER) || (status_nat != FFTLIB_ERR_NULL_POINTER)) ? 1 : 0;
+         status          = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_checkParams(handle, pX, NULL, pY);
+         currentTestFail = (status != FFTLIB_ERR_NULL_POINTER) ? 1 : 0;
          break;
       case 1002: /* NULL pY */
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, NULL, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, NULL, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_NULL_POINTER) || (status_nat != FFTLIB_ERR_NULL_POINTER)) ? 1 : 0;
+         status          = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_checkParams(handle, pX, pW, NULL);
+         currentTestFail = (status != FFTLIB_ERR_NULL_POINTER) ? 1 : 0;
          break;
       case 1003: /* bufParamsX->dim_x != bufParamsW->dim_x */
          bufParamsW.dim_x = dimX / 2U;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_INVALID_DIMENSION) || (status_nat != FFTLIB_ERR_INVALID_DIMENSION)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_DIMENSION) ? 1 : 0;
          break;
       case 1004: /* bufParamsX->dim_x != bufParamsY->dim_x */
          bufParamsY.dim_x = dimX / 2U;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_INVALID_DIMENSION) || (status_nat != FFTLIB_ERR_INVALID_DIMENSION)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_DIMENSION) ? 1 : 0;
          break;
       case 1005: /* bufParamsX->data_type != FFTLIB_FLOAT32 */
          bufParamsX.data_type = (uint32_t) FFTLIB_UINT32;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_INVALID_TYPE) || (status_nat != FFTLIB_ERR_INVALID_TYPE)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_TYPE) ? 1 : 0;
          break;
       case 1006: /* bufParamsW->data_type != FFTLIB_FLOAT32 */
          bufParamsW.data_type = (uint32_t) FFTLIB_UINT32;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_INVALID_TYPE) || (status_nat != FFTLIB_ERR_INVALID_TYPE)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_TYPE) ? 1 : 0;
          break;
       case 1007: /* bufParamsY->data_type != FFTLIB_FLOAT32 */
          bufParamsY.data_type = (uint32_t) FFTLIB_UINT32;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_ERR_INVALID_TYPE) || (status_nat != FFTLIB_ERR_INVALID_TYPE)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_TYPE) ? 1 : 0;
          break;
-      case 1008: { /* pX not 16-byte aligned; checkParams_cn has no
-                    * alignment check, so it is expected to still succeed */
+      case 1008: { /* pX not 16-byte aligned */
          FFTLIB_F32 *pXMisaligned = (FFTLIB_F32 *) (((int8_t *) pX) + sizeof(FFTLIB_F32));
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pXMisaligned, &bufParamsX, pW, &bufParamsW, pY,
-                                                                 &bufParamsY, FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pXMisaligned, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail =
-             ((status_opt != FFTLIB_ERR_NOT_ALIGNED_PTRS_STRIDES) || (status_nat != FFTLIB_SUCCESS)) ? 1 : 0;
+         status                   = FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_checkParams(handle, pXMisaligned, pW, pY);
+         currentTestFail          = (status != FFTLIB_ERR_NOT_ALIGNED_PTRS_STRIDES) ? 1 : 0;
       } break;
       case 1009: /* numPoints has a prime factor other than 2, 3 or 5 */
          bufParamsX.dim_x = 7U * 2U;
          bufParamsW.dim_x = bufParamsX.dim_x;
          bufParamsY.dim_x = bufParamsX.dim_x;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail =
-             ((status_opt != FFTLIB_ERR_INVALID_DIMENSION) || (status_nat != FFTLIB_ERR_INVALID_DIMENSION)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_DIMENSION) ? 1 : 0;
          break;
       case 1010: /* numPoints = 30 = 2*3*5 on the success path */
          bufParamsX.dim_x = 30U * 2U;
          bufParamsW.dim_x = bufParamsX.dim_x;
          bufParamsY.dim_x = bufParamsX.dim_x;
-         status_opt = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY,
-                                                                 FFTLIB_fft1d_i32fc_c32fc_o32fc_pBlock);
-         status_nat = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(pX, &bufParamsX, pW, &bufParamsW, pY, &bufParamsY);
-         currentTestFail = ((status_opt != FFTLIB_SUCCESS) || (status_nat != FFTLIB_SUCCESS)) ? 1 : 0;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_SUCCESS) ? 1 : 0;
+         break;
+      case 1011: /* NULL handle */
+         status =
+             FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(NULL, &bufParamsX, &bufParamsW, &bufParamsY, &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_NULL_POINTER) ? 1 : 0;
+         break;
+      case 1012: /* numPoints = 2*5^10, the largest radix-5 size: every SA2 dimension of the radix-5 reorder */
+         bufParamsX.dim_x = 19531250U * 2U;
+         bufParamsW.dim_x = bufParamsX.dim_x;
+         bufParamsY.dim_x = bufParamsX.dim_x;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init(handle, &bufParamsX, &bufParamsW, &bufParamsY, &kerInitArgs);
+         currentTestFail = (status != FFTLIB_SUCCESS) ? 1 : 0;
+         break;
+      case 1013: /* numPoints = 3^11, the largest radix-3 size: every SA1 dimension of the radix-3 reorder */
+         bufParamsX.dim_x = 177147U * 2U;
+         bufParamsW.dim_x = bufParamsX.dim_x;
+         bufParamsY.dim_x = bufParamsX.dim_x;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init(handle, &bufParamsX, &bufParamsW, &bufParamsY, &kerInitArgs);
+         currentTestFail = (status != FFTLIB_SUCCESS) ? 1 : 0;
+         break;
+      case 1014: /* numPoints = 1 */
+         bufParamsX.dim_x = 1U * 2U;
+         bufParamsW.dim_x = bufParamsX.dim_x;
+         bufParamsY.dim_x = bufParamsX.dim_x;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         currentTestFail = (status != FFTLIB_ERR_INVALID_DIMENSION) ? 1 : 0;
+         break;
+      case 1015: /* funcStyle is neither NATC nor OPTIMIZED */
+         kerInitArgs.funcStyle = 5;
+         status = FFTLIB_fft1d_i32fc_c32fc_o32fc_init_checkParams(handle, &bufParamsX, &bufParamsW, &bufParamsY,
+                                                                  &kerInitArgs);
+         kerInitArgs.funcStyle = FFTLIB_FUNCTION_OPTIMIZED;
+         currentTestFail       = (status != FFTLIB_ERR_INVALID_VALUE) ? 1 : 0;
          break;
       default:
          break;
@@ -402,6 +432,7 @@ int coverage_test_main()
       TI_profile_add_test(testNum++, 0, 0, 0, currentTestFail, desc);
    }
 
+   free(handle);
    TI_align_free(pX);
    TI_align_free(pW);
    TI_align_free(pY);

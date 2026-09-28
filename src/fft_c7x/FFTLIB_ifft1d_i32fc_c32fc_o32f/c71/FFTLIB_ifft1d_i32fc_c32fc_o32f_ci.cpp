@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "../../../common/c71/FFTLIB_debug.h"
-#include "../../FFTLIB_ifft1d_i32fc_c32fc_o32fc/FFTLIB_ifft1d_i32fc_c32fc_o32fc.h"
-#include "../FFTLIB_ifft1d_i32fc_c32fc_o32f.h"
+#include "../FFTLIB_ifft1d_i32fc_c32fc_o32f_priv.h"
 
 #define SE_PARAM_BASE (0x0000)
 #define SE0_PARAM_OFFSET (SE_PARAM_BASE)
@@ -16,40 +15,31 @@
 typedef typename c7x::cfloat_vec CV;
 typedef typename c7x::float_vec  V;
 
-FFTLIB_STATUS
-FFTLIB_ifft1d_i32fc_c32fc_o32f_init(FFTLIB_F32           *pX,
-                                    FFTLIB_bufParams1D_t *bufParamsX,
-                                    FFTLIB_F32           *pW,
-                                    FFTLIB_bufParams1D_t *bufParamsW,
-                                    FFTLIB_F32           *pXFFT,
-                                    FFTLIB_bufParams1D_t *bufParamsXFFT,
-                                    FFTLIB_F32           *pSf,
-                                    FFTLIB_bufParams1D_t *bufParamsSf,
-                                    FFTLIB_F32           *pY,
-                                    FFTLIB_bufParams1D_t *bufParamsY,
-                                    void                 *pBlock)
+FFTLIB_STATUS FFTLIB_ifft1d_i32fc_c32fc_o32f_init_ci(FFTLIB_kernelHandle                            handle,
+                                                     const FFTLIB_bufParams1D_t                    *bufParamsX,
+                                                     const FFTLIB_bufParams1D_t                    *bufParamsW,
+                                                     const FFTLIB_bufParams1D_t                    *bufParamsXFFT,
+                                                     const FFTLIB_bufParams1D_t                    *bufParamsSf,
+                                                     const FFTLIB_bufParams1D_t                    *bufParamsY,
+                                                     const FFTLIB_ifft1d_i32fc_c32fc_o32f_InitArgs *pKerInitArgs)
 {
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
+   FFTLIB_STATUS                            status       = FFTLIB_SUCCESS;
+   FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *pKerPrivArgs = (FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *) handle;
+   uint8_t                                 *pBlock       = pKerPrivArgs->bufPblock;
 
-#if defined(FFTLIB_CHECK_PARAMS) || defined(FFTLIB_IFFT1D_I32FC_C32FC_O32F_CHECK_PARAMS)
-   status = FFTLIB_ifft1d_i32fc_c32fc_o32f_checkParams(pX, bufParamsX, pW, bufParamsW, pY, bufParamsY, pBlock);
-   if (status == FFTLIB_SUCCESS)
-#endif
    {
 
       uint32_t         numPoints;
       __SE_TEMPLATE_v1 se0_param = __gen_SE_TEMPLATE_v1();
       __SA_TEMPLATE_v1 sa0_param = __gen_SA_TEMPLATE_v1();
 
-      FFTLIB_bufParams1D_t bufParamsX_FFT;
-
       numPoints = bufParamsX->dim_x;
 
-      bufParamsX_FFT.dim_x         = numPoints;
-      FFTLIB_bufParams1D_t *bufPtr = &bufParamsX_FFT;
+      FFTLIB_ifft1d_i32fc_c32fc_o32fc_InitArgs fftInitArgs;
+      fftInitArgs.funcStyle = FFTLIB_FUNCTION_OPTIMIZED;
 
-      FFTLIB_ifft1d_i32fc_c32fc_o32fc_init((FFTLIB_F32 *) pXFFT, bufPtr, (FFTLIB_F32 *) pW, bufPtr, (FFTLIB_F32 *) pY,
-                                           bufPtr, &((uint8_t *) pBlock)[5 * SE_PARAM_SIZE]);
+      status = FFTLIB_ifft1d_i32fc_c32fc_o32fc_init((FFTLIB_kernelHandle) &pKerPrivArgs->fftPrivArgs, bufParamsXFFT,
+                                                    bufParamsW, bufParamsY, &fftInitArgs);
 
       uint32_t elementCount = c7x::element_count_of<CV>::value;
       uint32_t SEBlocks     = ((numPoints >> 1) + elementCount - 1) / elementCount;
@@ -64,6 +54,8 @@ FFTLIB_ifft1d_i32fc_c32fc_o32f_init(FFTLIB_F32           *pX,
       se0_param.ELETYPE                                               = __SE_ELETYPE_32BIT_CMPLX_SWAP;
       se0_param.VECLEN                                                = c7x::se_veclen<CV>::value;
       se0_param.DIMFMT                                                = __SE_DIMFMT_3D;
+      se0_param.DECDIM1                                               = __SE_DECDIM_DIM2;
+      se0_param.DECDIM1_WIDTH                                         = offset;
       *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_PARAM_OFFSET)) = se0_param;
 
       sa0_param.ICNT0                                                 = numPoints >> 1;
@@ -74,28 +66,21 @@ FFTLIB_ifft1d_i32fc_c32fc_o32f_init(FFTLIB_F32           *pX,
    return (status);
 }
 
-FFTLIB_STATUS
-FFTLIB_ifft1d_i32fc_c32fc_o32f_kernel(FFTLIB_F32 *restrict pX,
-                                      FFTLIB_bufParams1D_t *bufParamsX,
-                                      FFTLIB_F32 *restrict pW,
-                                      FFTLIB_bufParams1D_t *bufParamsW,
-                                      FFTLIB_F32 *restrict pXFFT,
-                                      FFTLIB_bufParams1D_t *bufParamsXFFT,
-                                      FFTLIB_F32 *restrict pSf,
-                                      FFTLIB_bufParams1D_t *bufParamsSf,
-                                      FFTLIB_F32 *restrict pY,
-                                      FFTLIB_bufParams1D_t *bufParamsY,
-                                      void                 *pBlock)
+FFTLIB_STATUS FFTLIB_ifft1d_i32fc_c32fc_o32f_exec_ci(FFTLIB_kernelHandle handle,
+                                                     FFTLIB_F32 *restrict pX,
+                                                     FFTLIB_F32 *restrict pW,
+                                                     FFTLIB_F32 *restrict pXFFT,
+                                                     FFTLIB_F32 *restrict pSf,
+                                                     FFTLIB_F32 *restrict pY)
 {
 
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
+   FFTLIB_STATUS                            status       = FFTLIB_SUCCESS;
+   FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *pKerPrivArgs = (FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *) handle;
+   uint8_t                                 *pBlock       = pKerPrivArgs->bufPblock;
 
-   uint32_t             numPoints;
-   FFTLIB_bufParams1D_t bufParamsX_FFT;
+   uint32_t numPoints;
 
-   numPoints            = bufParamsX->dim_x;
-   bufParamsX_FFT.dim_x = numPoints;
-   FFTLIB_bufParams1D_t *bufPtr;
+   numPoints = pKerPrivArgs->numPoints;
 
    /* typedef typename c7x::cfloat_vec CV; */
    /* typedef typename c7x::float_vec  V; */
@@ -152,61 +137,7 @@ FFTLIB_ifft1d_i32fc_c32fc_o32f_kernel(FFTLIB_F32 *restrict pX,
    /* for (i = 0; i < numPoints; i++) { */
    /*    printf ("%.2f ", pXFFT[i]); */
    /* } */
-   bufPtr = &bufParamsX_FFT;
-   FFTLIB_ifft1d_i32fc_c32fc_o32fc_kernel((FFTLIB_F32 *) pXFFT, bufPtr, (FFTLIB_F32 *) pW, bufPtr, (FFTLIB_F32 *) pY,
-                                          bufPtr, &((uint8_t *) pBlock)[5 * SE_PARAM_SIZE]);
+   status = FFTLIB_ifft1d_i32fc_c32fc_o32fc_exec((FFTLIB_kernelHandle) &pKerPrivArgs->fftPrivArgs, pXFFT, pW, pY);
 
    return status;
 }
-
-#if (!defined(FFTLIB_REMOVE_CHECK_PARAMS) && !defined(FFTLIB_IFFT1D_I32FC_C32FC_O32F_REMOVE_CHECK_PARAMS)) ||          \
-    (defined(FFTLIB_CHECK_PARAMS)) || (defined(FFTLIB_IFFT1D_I32FC_C32FC_O32F_CHECK_PARAMS))
-
-FFTLIB_STATUS
-FFTLIB_ifft1d_i32fc_c32fc_o32f_checkParams(FFTLIB_F32           *pX,
-                                           FFTLIB_bufParams1D_t *bufParamsX,
-                                           FFTLIB_F32           *pW,
-                                           FFTLIB_bufParams1D_t *bufParamsW,
-                                           FFTLIB_F32           *pY,
-                                           FFTLIB_bufParams1D_t *bufParamsY,
-                                           void                 *pBlock)
-{
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if (bufParamsX->dim_x != bufParamsW->dim_x || bufParamsX->dim_x != bufParamsY->dim_x) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != FFTLIB_FLOAT32) || (bufParamsW->data_type != FFTLIB_FLOAT32) ||
-            (bufParamsY->data_type != FFTLIB_FLOAT32)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if (((uint64_t) pX) & 0xFu) { /* pX must be 16-byte aligned for a
-                                       * streaming engine configuration */
-      status = FFTLIB_ERR_NOT_ALIGNED_PTRS_STRIDES;
-   }
-   else {
-      /* Check if numPoints is a product of {2, 3, 5} */
-      uint32_t temp = bufParamsX->dim_x / 2U;
-      uint32_t i;
-
-      for (i = 0; i < 32U && (temp % 5U == 0U); ++i) {
-         temp /= 5U;
-      }
-      for (i = 0; i < 32U && (temp % 3U == 0U); ++i) {
-         temp /= 3U;
-      }
-      for (i = 0; i < 32U && (temp % 2U == 0U); ++i) {
-         temp /= 2U;
-      }
-
-      if (temp != 1) {
-         status = FFTLIB_ERR_INVALID_DIMENSION;
-      }
-   }
-   return (status);
-}
-
-#endif

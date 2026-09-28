@@ -4381,7 +4381,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_biasVec0_32bit_No_5 = (const c7x:
                                                                                             1,
                                                                                             2,
                                                                                             3);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_biasVec1_32bit_No_5 = (4,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_biasVec1_32bit_No_5 = (const c7x::uchar_vec)(4,
                                                                       5,
                                                                       6,
                                                                       7,
@@ -5159,7 +5159,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_3 = (const c
                                                                                                0,
                                                                                                0,
                                                                                                0);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_4 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_4 = (const c7x::uchar_vec)(0,
                                                                          1,
                                                                          2,
                                                                          3,
@@ -5223,7 +5223,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_4 = (0,
                                                                          0,
                                                                          0,
                                                                          0);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_5 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_5 = (const c7x::uchar_vec)(0,
                                                                          1,
                                                                          2,
                                                                          3,
@@ -5287,7 +5287,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_5 = (0,
                                                                          0,
                                                                          0,
                                                                          0);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_6 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_scale_No_6 = (const c7x::uchar_vec)(0,
                                                                          1,
                                                                          2,
                                                                          3,
@@ -5483,7 +5483,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_1 =
                                                                                                         0);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_1 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_2 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_2 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -5549,7 +5549,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_2 =
                                                                                   0);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_2 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_3 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_3 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -5615,7 +5615,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_3 =
                                                                                   0);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_3 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_4 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_4 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -5681,7 +5681,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_4 =
                                                                                   31);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_4 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_5 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_5 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -5745,7 +5745,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_5 =
                                                                                   21,
                                                                                   22,
                                                                                   23);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_5 = (24,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_5 = (const c7x::uchar_vec)(24,
                                                                                   25,
                                                                                   26,
                                                                                   27,
@@ -5939,7 +5939,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_6 =
                                                                                                         0,
                                                                                                         0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_7 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_7 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -6003,7 +6003,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_32bit_No_7 =
                                                                                   5,
                                                                                   6,
                                                                                   7);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_7 = (8,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_7 = (const c7x::uchar_vec)(8,
                                                                                   9,
                                                                                   10,
                                                                                   11,
@@ -6069,7 +6069,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_32bit_No_7 =
                                                                                   0);
 
 // permutation register values for 64-bit bias, split groups case
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_1 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_1 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -6135,7 +6135,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_1 =
                                                                                   0);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_64bit_No_1 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_2 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_2 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -6201,7 +6201,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_2 =
                                                                                   31);
 const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_64bit_No_2 = (const c7x::uchar_vec)(0);
 
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_3 = (0,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_3 = (const c7x::uchar_vec)(0,
                                                                                   1,
                                                                                   2,
                                                                                   3,
@@ -6265,7 +6265,7 @@ const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec0_64bit_No_3 =
                                                                                   13,
                                                                                   14,
                                                                                   15);
-const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_64bit_No_3 = (16,
+const c7x::uchar_vec FFTLIB_vperm_convolve_col_splitGroups_biasVec1_64bit_No_3 = (const c7x::uchar_vec)(16,
                                                                                   17,
                                                                                   18,
                                                                                   19,
