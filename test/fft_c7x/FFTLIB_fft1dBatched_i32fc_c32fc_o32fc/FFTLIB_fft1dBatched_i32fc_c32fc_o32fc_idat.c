@@ -53,10 +53,6 @@
 #include "test_data/staticRefCase51.h"
 #endif
 
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 52))
-#include "test_data/staticRefCase52.h"
-#endif
-
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 53))
 #include "test_data/staticRefCase53.h"
 #endif
@@ -69,10 +65,6 @@
 #include "test_data/staticRefCase55.h"
 #endif
 
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 56))
-#include "test_data/staticRefCase56.h"
-#endif
-
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 57))
 #include "test_data/staticRefCase57.h"
 #endif
@@ -81,24 +73,12 @@
 #include "test_data/staticRefCase58.h"
 #endif
 
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 59))
-#include "test_data/staticRefCase59.h"
-#endif
-
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 60))
-#include "test_data/staticRefCase60.h"
-#endif
-
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 61))
 #include "test_data/staticRefCase61.h"
 #endif
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 62))
 #include "test_data/staticRefCase62.h"
-#endif
-
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 63))
-#include "test_data/staticRefCase63.h"
 #endif
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 64))
@@ -121,10 +101,6 @@
 #include "test_data/staticRefCase68.h"
 #endif
 
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 69))
-#include "test_data/staticRefCase69.h"
-#endif
-
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 70))
 #include "test_data/staticRefCase70.h"
 #endif
@@ -137,10 +113,6 @@
 #include "test_data/staticRefCase72.h"
 #endif
 
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 73))
-#include "test_data/staticRefCase73.h"
-#endif
-
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 74))
 #include "test_data/staticRefCase74.h"
 #endif
@@ -151,10 +123,6 @@
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 76))
 #include "test_data/staticRefCase76.h"
-#endif
-
-#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 77))
-#include "test_data/staticRefCase77.h"
 #endif
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 78))
@@ -267,6 +235,10 @@
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 171))
 #include "test_data/staticRefCase171.h"
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 183))
+#include "test_data/staticRefCase183.h"
 #endif
 
 static fft1dBatched_testParams_t testParams[] = {
@@ -834,9 +806,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 52))
     {
-        STATIC,              // test pattern
-        staticRefIn52,       // staticIn
-        staticRefOut52,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         2,                   // numChannels
         3125,                // numPoints
         52,                  // test ID
@@ -878,9 +850,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 56))
     {
-        STATIC,              // test pattern
-        staticRefIn56,       // staticIn
-        staticRefOut56,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         4,                   // numChannels
         3125,                // numPoints
         56,                  // test ID
@@ -911,9 +883,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 59))
     {
-        STATIC,              // test pattern
-        staticRefIn59,       // staticIn
-        staticRefOut59,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         8,                   // numChannels
         625,                 // numPoints
         59,                  // test ID
@@ -922,9 +894,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 60))
     {
-        STATIC,              // test pattern
-        staticRefIn60,       // staticIn
-        staticRefOut60,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         8,                   // numChannels
         3125,                // numPoints
         60,                  // test ID
@@ -955,9 +927,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 63))
     {
-        STATIC,              // test pattern
-        staticRefIn63,       // staticIn
-        staticRefOut63,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         16,                  // numChannels
         625,                 // numPoints
         63,                  // test ID
@@ -1021,9 +993,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 69))
     {
-        STATIC,              // test pattern
-        staticRefIn69,       // staticIn
-        staticRefOut69,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         1,                   // numChannels
         8000,                // numPoints
         69,                  // test ID
@@ -1065,9 +1037,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 73))
     {
-        STATIC,              // test pattern
-        staticRefIn73,       // staticIn
-        staticRefOut73,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         1,                   // numChannels
         6400,                // numPoints
         73,                  // test ID
@@ -1109,9 +1081,9 @@ static fft1dBatched_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 77))
     {
-        STATIC,              // test pattern
-        staticRefIn77,       // staticIn
-        staticRefOut77,      // staticOut
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
         2,                   // numChannels
         4000,                // numPoints
         77,                  // test ID
@@ -2270,6 +2242,39 @@ static fft1dBatched_testParams_t testParams[] = {
         2,                   // numChannels
         21870,               // numPoints
         182,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 183))
+    {
+        STATIC,              // test pattern
+        staticRefIn183,      // staticIn
+        staticRefOut183,     // staticOut
+        1,                   // numChannels
+        78125,               // numPoints
+        183,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 184))
+    {
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
+        1,                   // numChannels
+        32,                  // numPoints
+        184,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 185))
+    {
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
+        1,                   // numChannels
+        16,                  // numPoints
+        185,                 // test ID
     },
 #endif
 

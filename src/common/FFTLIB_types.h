@@ -180,8 +180,8 @@ typedef enum {
    FFTLIB_ERR_INVALID_ACTIVATION       = 11, /*!< 11 => Activation selection incompatible with data type */
    FFTLIB_ERR_INVALID_SHIFT            = 12, /*!< 12 => Requested shift amount is not valid */
    FFTLIB_ERROR_MAX                    = 13,
-   FFTLIB_ERR_INVALID_OUTMODE =
-       14, /* FFTLIB_fft1dBatched_i32f_c32fc_o32fc: Outmode flag must be full (1) or half (0) */
+   FFTLIB_ERR_INVALID_OUTMODE          = 14, /*!< 14 => Outmode flag must be full (1) or half (0) */
+   FFTLIB_ERR_INVALID_INMODE           = 15, /*!< 15 => Inmode flag must be full (1) or half (0) */
    // FFTLIB_LINALG_matrixMatrixMultiply
    FFTLIB_ERR_MATRIX_MATRIX_MULTIPLY_UNSUPPORTED_INPUT_TYPE  = 10000, /*!< 10000 => Unsupported input data type */
    FFTLIB_ERR_MATRIX_MATRIX_MULTIPLY_UNSUPPORTED_OUTPUT_TYPE = 10001, /*!< 10001 => Unsupported output data type */

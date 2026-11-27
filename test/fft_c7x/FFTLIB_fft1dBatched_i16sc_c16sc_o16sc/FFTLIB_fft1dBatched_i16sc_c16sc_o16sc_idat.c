@@ -98,6 +98,14 @@ __attribute__((section(".staticData"))) static uint32_t shiftVector39[] = {0, 1,
 
 __attribute__((section(".staticData"))) static uint32_t shiftVector40[] = {1, 0, 1, 0, 1, 0};
 
+__attribute__((section(".staticData"))) static uint32_t shiftVector41[] = {0, 0};
+
+__attribute__((section(".staticData"))) static uint32_t shiftVector42[] = {1, 0};
+
+__attribute__((section(".staticData"))) static uint32_t shiftVector43[] = {0, 1};
+
+__attribute__((section(".staticData"))) static uint32_t shiftVector44[] = {1, 1};
+
 static fft1dBatched_i16sc_c16sc_o16sc_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 1))
@@ -617,6 +625,58 @@ static fft1dBatched_i16sc_c16sc_o16sc_testParams_t testParams[] = {
         4,             // numChannels
         8192,          // numPoints
         40,            // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 41))
+    {
+        RANDOM_SIGNED, // test pattern
+        NULL,          // randomIn
+        shiftVector41, // shiftVector
+        NULL,          // randomOut
+        2,             // numShifts
+        32,            // numChannels
+        16,            // numPoints
+        41,            // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 42))
+    {
+        RANDOM_SIGNED, // test pattern
+        NULL,          // randomIn
+        shiftVector42, // shiftVector
+        NULL,          // randomOut
+        2,             // numShifts
+        64,            // numChannels
+        16,            // numPoints
+        42,            // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 43))
+    {
+        RANDOM_SIGNED, // test pattern
+        NULL,          // randomIn
+        shiftVector43, // shiftVector
+        NULL,          // randomOut
+        2,             // numShifts
+        128,           // numChannels
+        16,            // numPoints
+        43,            // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 44))
+    {
+        RANDOM_SIGNED, // test pattern
+        NULL,          // randomIn
+        shiftVector44, // shiftVector
+        NULL,          // randomOut
+        2,             // numShifts
+        256,           // numChannels
+        16,            // numPoints
+        44,            // test ID
     },
 #endif
 

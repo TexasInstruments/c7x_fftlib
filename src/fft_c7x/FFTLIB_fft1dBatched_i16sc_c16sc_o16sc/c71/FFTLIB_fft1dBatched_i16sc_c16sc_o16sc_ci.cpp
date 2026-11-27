@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "../FFTLIB_fft1dBatched_i16sc_c16sc_o16sc.h"
+#include "../FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_priv.h"
 #include <c7x.h>
 
 #define TRACE_ON (0)
@@ -61,25 +61,22 @@
 #define SA_LOOP4_PARAM_OFFSET (SA_LOOP3_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SA_LOOP6_PARAM_OFFSET (SA_LOOP4_PARAM_OFFSET + SA_PARAM_SIZE)
 
-FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_init(int16_t              *pX,
-                                                         FFTLIB_bufParams1D_t *bufParamsX,
-                                                         int16_t              *pW,
-                                                         FFTLIB_bufParams1D_t *bufParamsW,
-                                                         int16_t              *pY,
-                                                         FFTLIB_bufParams1D_t *bufParamsY,
-                                                         uint32_t             *pShift,
-                                                         FFTLIB_bufParams1D_t *bufParamsShift,
-                                                         uint32_t              numPoints,
-                                                         uint32_t              numChannels,
-                                                         void                 *pBlock)
+FFTLIB_STATUS
+FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_init_ci(FFTLIB_kernelHandle                                   handle,
+                                              const FFTLIB_bufParams1D_t                           *bufParamsX,
+                                              const FFTLIB_bufParams1D_t                           *bufParamsW,
+                                              const FFTLIB_bufParams1D_t                           *bufParamsY,
+                                              const FFTLIB_bufParams1D_t                           *bufParamsShift,
+                                              const FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_InitArgs *pKerInitArgs)
 {
    FFTLIB_STATUS status = FFTLIB_SUCCESS;
 
-#if defined(FFTLIB_CHECK_PARAMS) || defined(FFTLIB_FFT1DBATCHED_I16SC_C16SC_O16SC_CHECK_PARAMS)
-   status = FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_checkParams(pX, bufParamsX, pW, bufParamsW, pY, bufParamsY, pShift,
-                                                              bufParamsShift, numPoints, numChannels, pBlock);
-   if (status == FFTLIB_SUCCESS)
-#endif
+   FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerInitArgs->numPoints;
+   uint32_t numChannels = pKerInitArgs->numChannels;
+
    {
       uint32_t         numPointsPerDft;
       uint32_t         seCnt1, seCnt2, seCnt3, seCnt4;
@@ -323,18 +320,18 @@ FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_init(int16_t              *p
    return (status);
 }
 
-FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_kernel(int16_t              *pX,
-                                                           FFTLIB_bufParams1D_t *bufParamsX,
-                                                           int16_t              *pW,
-                                                           FFTLIB_bufParams1D_t *bufParamsW,
-                                                           int16_t              *pY,
-                                                           FFTLIB_bufParams1D_t *bufParamsY,
-                                                           uint32_t             *pShift,
-                                                           FFTLIB_bufParams1D_t *bufParamsShift,
-                                                           uint32_t              numPoints,
-                                                           uint32_t              numChannels,
-                                                           void                 *pBlock)
+FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_exec_ci(FFTLIB_kernelHandle handle,
+                                                            int16_t            *pX,
+                                                            int16_t            *pW,
+                                                            int16_t            *pY,
+                                                            uint32_t           *pShift)
 {
+   FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerPrivArgs->numPoints;
+   uint32_t numChannels = pKerPrivArgs->numChannels;
+
    uint32_t         k, l;
    FFTLIB_STATUS    status = FFTLIB_SUCCESS;
    uint32_t         numPointsPerDft;
@@ -2017,69 +2014,3 @@ FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_kernel(int16_t              
    }
    return (status);
 }
-
-#if (!defined(FFTLIB_REMOVE_CHECK_PARAMS) && !defined(FFTLIB_FFT1DBATCHED_I16SC_C16SC_O16SC_REMOVE_CHECK_PARAMS)) ||   \
-    (defined(FFTLIB_CHECK_PARAMS)) || (defined(FFTLIB_FFT1DBATCHED_I16SC_C16SC_O16SC_CHECK_PARAMS))
-
-FFTLIB_STATUS FFTLIB_fft1dBatched_i16sc_c16sc_o16sc_checkParams(int16_t              *pX,
-                                                                FFTLIB_bufParams1D_t *bufParamsX,
-                                                                int16_t              *pW,
-                                                                FFTLIB_bufParams1D_t *bufParamsW,
-                                                                int16_t              *pY,
-                                                                FFTLIB_bufParams1D_t *bufParamsY,
-                                                                uint32_t             *pShift,
-                                                                FFTLIB_bufParams1D_t *bufParamsShift,
-                                                                uint32_t              numPoints,
-                                                                uint32_t              numChannels,
-                                                                void                 *pBlock)
-{
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL) || (pShift == NULL) || (pBlock == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if (bufParamsX->dim_x != bufParamsY->dim_x) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if (bufParamsX->dim_x < numPoints * numChannels * 2) {
-      /* In general, dim_x == numPoints*numChannels*2. However, optimized
-       * kernel requires dim_x to be atleast 128*2. Hence, for small
-       * values of numPoints*numChannels, dim_x could be greater than
-       * numPoints*numChannels*2 */
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if (bufParamsX->dim_x < 128 * 2) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if (bufParamsW->dim_x != numPoints * 2) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != FFTLIB_INT16) || (bufParamsW->data_type != FFTLIB_INT16) ||
-            (bufParamsY->data_type != FFTLIB_INT16)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if (bufParamsShift->data_type != FFTLIB_UINT32) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if (((uint64_t) pX) & 0xFu) {               /* pX must be 16-byte aligned for a */
-      status = FFTLIB_ERR_NOT_ALIGNED_PTRS_STRIDES; /* streaming engine
-                                                       configuration */
-   }
-   else if (((1u << (bufParamsShift->dim_x * 2)) * 2 != bufParamsW->dim_x) &&     /* check for powers of 4 */
-            ((1u << (bufParamsShift->dim_x * 2)) * 2 * 2 != bufParamsW->dim_x)) { /* check for powers of 2 */
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else {
-      /* if ((numChannels != 1) && (numChannels != 2) && (numChannels !=
-       * 4)
-       * &&
-       */
-      /*     (numChannels != 8) && (numChannels != 16)) { */
-      /*    status = FFTLIB_ERR_INVALID_DIMENSION; */
-      /* } */
-   }
-
-   return (status);
-}
-
-#endif

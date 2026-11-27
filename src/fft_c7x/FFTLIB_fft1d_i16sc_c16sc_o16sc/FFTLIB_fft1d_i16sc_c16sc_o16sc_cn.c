@@ -2,10 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "FFTLIB_fft1d_i16sc_c16sc_o16sc_cn.h"
+#include "FFTLIB_fft1d_i16sc_c16sc_o16sc_priv.h"
 
-/* CODE_SECTION (FFTLIB_fft1d_i16sc_c16sc_o16sc_cn, ".text:ansi") */
-/* CODE_SECTION (FFTLIB_fft1d_i16sc_c16sc_o16sc_checkParams_cn, ".text:ansi") */
+/* CODE_SECTION (FFTLIB_fft1d_i16sc_c16sc_o16sc_exec_cn, ".text:ansi") */
 
 /* Logic of scaling here is similar to that in implementation of
  * VCMPYR1HH instruction                                         */
@@ -23,15 +22,15 @@ static int16_t satAndScale(int64_t x)
    return ((int16_t) (xTemp >> (int64_t) 16));
 }
 
-int16_t crot90HRe(int16_t re, int16_t im)
+static int16_t crot90HRe(int16_t re, int16_t im)
 {
    /* Saturate like VCROT90H instruction does */
    return (im == ((int16_t) 0x8000)) ? 0x7FFF : -im;
 }
 
-int16_t crot90HIm(int16_t re, int16_t im) { return re; }
+static int16_t crot90HIm(int16_t re, int16_t im) { return re; }
 
-void shiftRightAndRound(int16_t *pBuff, uint32_t numElements, uint32_t shift)
+static void shiftRightAndRound(int16_t *pBuff, uint32_t numElements, uint32_t shift)
 {
    uint32_t k;
    int16_t  shiftOutBitMask;
@@ -42,15 +41,15 @@ void shiftRightAndRound(int16_t *pBuff, uint32_t numElements, uint32_t shift)
    }
 }
 
-void butterflyNoTw(int16_t  point0Re,
-                   int16_t  point0Im,
-                   int16_t  point1Re,
-                   int16_t  point1Im,
-                   int16_t  point2Re,
-                   int16_t  point2Im,
-                   int16_t  point3Re,
-                   int16_t  point3Im,
-                   int16_t *bflyOut)
+static void butterflyNoTw(int16_t  point0Re,
+                          int16_t  point0Im,
+                          int16_t  point1Re,
+                          int16_t  point1Im,
+                          int16_t  point2Re,
+                          int16_t  point2Im,
+                          int16_t  point3Re,
+                          int16_t  point3Im,
+                          int16_t *bflyOut)
 {
    int16_t sum1Re, sum2Re, diff1Re, diff2Re;
    int16_t sum1Im, sum2Im, diff1Im, diff2Im;
@@ -88,21 +87,21 @@ void butterflyNoTw(int16_t  point0Re,
    bflyOut[7] = x3Im;
 }
 
-void butterfly(int16_t  point0Re,
-               int16_t  point0Im,
-               int16_t  point1Re,
-               int16_t  point1Im,
-               int16_t  point2Re,
-               int16_t  point2Im,
-               int16_t  point3Re,
-               int16_t  point3Im,
-               int16_t  x1TwRe,
-               int16_t  x1TwIm,
-               int16_t  x2TwRe,
-               int16_t  x2TwIm,
-               int16_t  x3TwRe,
-               int16_t  x3TwIm,
-               int16_t *bflyOut)
+static void butterfly(int16_t  point0Re,
+                      int16_t  point0Im,
+                      int16_t  point1Re,
+                      int16_t  point1Im,
+                      int16_t  point2Re,
+                      int16_t  point2Im,
+                      int16_t  point3Re,
+                      int16_t  point3Im,
+                      int16_t  x1TwRe,
+                      int16_t  x1TwIm,
+                      int16_t  x2TwRe,
+                      int16_t  x2TwIm,
+                      int16_t  x3TwRe,
+                      int16_t  x3TwIm,
+                      int16_t *bflyOut)
 {
    int16_t sum1Re, sum2Re, diff1Re, diff2Re;
    int16_t sum1Im, sum2Im, diff1Im, diff2Im;
@@ -165,7 +164,7 @@ void butterfly(int16_t  point0Re,
    bflyOut[7] = x3Im;
 }
 
-uint32_t bitr(uint32_t in, uint32_t maxValue)
+static uint32_t bitr(uint32_t in, uint32_t maxValue)
 {
    uint32_t i;
    uint32_t out;
@@ -187,15 +186,14 @@ uint32_t bitr(uint32_t in, uint32_t maxValue)
 }
 
 FFTLIB_STATUS
-FFTLIB_fft1d_i16sc_c16sc_o16sc_cn(int16_t              *pX,
-                                  FFTLIB_bufParams1D_t *bufParamsX,
-                                  int16_t              *pW,
-                                  FFTLIB_bufParams1D_t *bufParamsW,
-                                  int16_t              *pY,
-                                  FFTLIB_bufParams1D_t *bufParamsY,
-                                  uint32_t             *pShift,
-                                  FFTLIB_bufParams1D_t *bufParamsShift)
+FFTLIB_fft1d_i16sc_c16sc_o16sc_exec_cn(FFTLIB_kernelHandle handle,
+                                       int16_t            *pX,
+                                       int16_t            *pW,
+                                       int16_t            *pY,
+                                       uint32_t           *pShift)
 {
+   FFTLIB_fft1d_i16sc_c16sc_o16sc_PrivArgs *pKerPrivArgs = (FFTLIB_fft1d_i16sc_c16sc_o16sc_PrivArgs *) handle;
+
    FFTLIB_STATUS status = FFTLIB_SUCCESS;
    int16_t       bflyOut[4 * 2];
    uint32_t      numPoints;
@@ -208,13 +206,8 @@ FFTLIB_fft1d_i16sc_c16sc_o16sc_cn(int16_t              *pX,
    uint32_t      shift = 0;
    uint32_t      stageIndex;
 
-#ifdef FFTLIB_CHECK_PARAMS
-   status = FFTLIB_fft1d_i16sc_c16sc_o16sc_checkParams_cn(pX, bufParamsX, pW, bufParamsW, pY, bufParamsY, pShift,
-                                                          bufParamsShift);
-   if (status == FFTLIB_SUCCESS)
-#endif
    {
-      numPoints       = (bufParamsX->dim_x) >> 1U;
+      numPoints       = pKerPrivArgs->numPoints;
       numPointsPerDft = numPoints;
       pWLocal         = pW;
       stageIndex      = 0;
@@ -304,40 +297,5 @@ FFTLIB_fft1d_i16sc_c16sc_o16sc_cn(int16_t              *pX,
       }
    }
 
-   return (status);
-}
-
-FFTLIB_STATUS FFTLIB_fft1d_i16sc_c16sc_o16sc_checkParams_cn(int16_t              *pX,
-                                                            FFTLIB_bufParams1D_t *bufParamsX,
-                                                            int16_t              *pW,
-                                                            FFTLIB_bufParams1D_t *bufParamsW,
-                                                            int16_t              *pY,
-                                                            FFTLIB_bufParams1D_t *bufParamsY,
-                                                            uint32_t             *pShift,
-                                                            FFTLIB_bufParams1D_t *bufParamsShift)
-{
-
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL) || (pShift == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if ((bufParamsX->dim_x != bufParamsW->dim_x) || (bufParamsX->dim_x != bufParamsY->dim_x)) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != (uint32_t) FFTLIB_INT16) || (bufParamsW->data_type != (uint32_t) FFTLIB_INT16) ||
-            (bufParamsY->data_type != (uint32_t) FFTLIB_INT16)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if (bufParamsShift->data_type != (uint32_t) FFTLIB_UINT32) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if ((((1u << (bufParamsShift->dim_x * 2U)) * 2U) != bufParamsX->dim_x) &&      /* check for powers of 4 */
-            (((1u << (bufParamsShift->dim_x * 2U)) * 2U * 2U) != bufParamsX->dim_x)) { /* check for powers of 2 */
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else {
-      /* No action required */
-   }
    return (status);
 }

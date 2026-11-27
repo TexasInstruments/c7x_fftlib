@@ -2,10 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "FFTLIB_fft1d_i32fc_c32fc_o32fc_cn.h"
+#include "FFTLIB_fft1d_i32fc_c32fc_o32fc_priv.h"
 
-/* CODE_SECTION (FFTLIB_fft1d_i32fc_c32fc_o32fc_cn, ".text:ansi") */
-/* CODE_SECTION (FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn, ".text:ansi") */
+/* CODE_SECTION (FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_cn, ".text:ansi") */
 
 /*DFT twiddles */
 #define COS_TWO_PI_DIV_3    0.5f      /* cos(2π/3) */                            
@@ -15,21 +14,21 @@
 #define COS_FOUR_PI_DIV_5   0.80901699437494734f /* cos(4π/5) */                                                                 
 #define SIN_FOUR_PI_DIV_5   0.58778525229247325f /* sin(4π/5) */ 
 
-void butterfly4x4(FFTLIB_F32  point0Re,
-                  FFTLIB_F32  point0Im,
-                  FFTLIB_F32  point1Re,
-                  FFTLIB_F32  point1Im,
-                  FFTLIB_F32  point2Re,
-                  FFTLIB_F32  point2Im,
-                  FFTLIB_F32  point3Re,
-                  FFTLIB_F32  point3Im,
-                  FFTLIB_F32  x1TwRe,
-                  FFTLIB_F32  x1TwIm,
-                  FFTLIB_F32  x2TwRe,
-                  FFTLIB_F32  x2TwIm,
-                  FFTLIB_F32  x3TwRe,
-                  FFTLIB_F32  x3TwIm,
-                  FFTLIB_F32 *bflyOut)
+static void butterfly4x4(FFTLIB_F32  point0Re,
+                         FFTLIB_F32  point0Im,
+                         FFTLIB_F32  point1Re,
+                         FFTLIB_F32  point1Im,
+                         FFTLIB_F32  point2Re,
+                         FFTLIB_F32  point2Im,
+                         FFTLIB_F32  point3Re,
+                         FFTLIB_F32  point3Im,
+                         FFTLIB_F32  x1TwRe,
+                         FFTLIB_F32  x1TwIm,
+                         FFTLIB_F32  x2TwRe,
+                         FFTLIB_F32  x2TwIm,
+                         FFTLIB_F32  x3TwRe,
+                         FFTLIB_F32  x3TwIm,
+                         FFTLIB_F32 *bflyOut)
 {
    FFTLIB_F32 x0Re;
    FFTLIB_F32 x0Im;
@@ -72,21 +71,21 @@ void butterfly4x4(FFTLIB_F32  point0Re,
    bflyOut[7] = x3Im;
 }
 
-void butterfly5x5 (FFTLIB_F32  p0Re,
-                   FFTLIB_F32  p0Im,
-                   FFTLIB_F32  p1Re,
-                   FFTLIB_F32  p1Im,
-                   FFTLIB_F32  p2Re,
-                   FFTLIB_F32  p2Im,
-                   FFTLIB_F32  p3Re,
-                   FFTLIB_F32  p3Im,
-                   FFTLIB_F32  p4Re,
-                   FFTLIB_F32  p4Im,
-                   FFTLIB_F32  w1Re, FFTLIB_F32  w1Im,
-                   FFTLIB_F32  w2Re, FFTLIB_F32  w2Im,
-                   FFTLIB_F32  w3Re, FFTLIB_F32  w3Im,
-                   FFTLIB_F32  w4Re, FFTLIB_F32  w4Im,
-                   FFTLIB_F32 *bflyOut)
+static void butterfly5x5 (FFTLIB_F32  p0Re,
+                          FFTLIB_F32  p0Im,
+                          FFTLIB_F32  p1Re,
+                          FFTLIB_F32  p1Im,
+                          FFTLIB_F32  p2Re,
+                          FFTLIB_F32  p2Im,
+                          FFTLIB_F32  p3Re,
+                          FFTLIB_F32  p3Im,
+                          FFTLIB_F32  p4Re,
+                          FFTLIB_F32  p4Im,
+                          FFTLIB_F32  w1Re, FFTLIB_F32  w1Im,
+                          FFTLIB_F32  w2Re, FFTLIB_F32  w2Im,
+                          FFTLIB_F32  w3Re, FFTLIB_F32  w3Im,
+                          FFTLIB_F32  w4Re, FFTLIB_F32  w4Im,
+                          FFTLIB_F32 *bflyOut)
 {
    FFTLIB_F32 XbaseRe[5], XbaseIm[5];
 
@@ -148,17 +147,17 @@ void butterfly5x5 (FFTLIB_F32  p0Re,
    bflyOut[8] = XbaseRe[4] * w4Re - XbaseIm[4] * w4Im;
    bflyOut[9] = XbaseRe[4] * w4Im + XbaseIm[4] * w4Re;
 }
-void butterfly3x3 (FFTLIB_F32  x0Re,
-                   FFTLIB_F32  x0Im,
-                   FFTLIB_F32  x1Re,
-                   FFTLIB_F32  x1Im,
-                   FFTLIB_F32  x2Re,
-                   FFTLIB_F32  x2Im,
-                   FFTLIB_F32  w1Re,
-                   FFTLIB_F32  w1Im,
-                   FFTLIB_F32  w2Re,
-                   FFTLIB_F32  w2Im,
-                   FFTLIB_F32 *bflyOut)
+static void butterfly3x3 (FFTLIB_F32  x0Re,
+                          FFTLIB_F32  x0Im,
+                          FFTLIB_F32  x1Re,
+                          FFTLIB_F32  x1Im,
+                          FFTLIB_F32  x2Re,
+                          FFTLIB_F32  x2Im,
+                          FFTLIB_F32  w1Re,
+                          FFTLIB_F32  w1Im,
+                          FFTLIB_F32  w2Re,
+                          FFTLIB_F32  w2Im,
+                          FFTLIB_F32 *bflyOut)
 {
    FFTLIB_F32 XbaseRe[3], XbaseIm[3];
 
@@ -179,7 +178,7 @@ void butterfly3x3 (FFTLIB_F32  x0Re,
    bflyOut[5] = XbaseRe[2] * w2Im + XbaseIm[2] * w2Re;
 }
 
-uint32_t bitr(uint32_t in, uint32_t maxValue)
+static uint32_t bitr(uint32_t in, uint32_t maxValue)
 {
    uint32_t i;
    uint32_t out;
@@ -201,13 +200,9 @@ uint32_t bitr(uint32_t in, uint32_t maxValue)
 }
 
 FFTLIB_STATUS
-FFTLIB_fft1d_i32fc_c32fc_o32fc_cn(FFTLIB_F32           *pX,
-                                  FFTLIB_bufParams1D_t *bufParamsX,
-                                  FFTLIB_F32           *pW,
-                                  FFTLIB_bufParams1D_t *bufParamsW,
-                                  FFTLIB_F32           *pY,
-                                  FFTLIB_bufParams1D_t *bufParamsY)
+FFTLIB_fft1d_i32fc_c32fc_o32fc_exec_cn(FFTLIB_kernelHandle handle, FFTLIB_F32 *pX, FFTLIB_F32 *pW, FFTLIB_F32 *pY)
 {
+   FFTLIB_fft1d_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs = (FFTLIB_fft1d_i32fc_c32fc_o32fc_PrivArgs *) handle;
    FFTLIB_STATUS status = FFTLIB_SUCCESS;
    FFTLIB_F32    bflyOut[5 * 2];
    uint32_t      numPoints;
@@ -219,13 +214,8 @@ FFTLIB_fft1d_i32fc_c32fc_o32fc_cn(FFTLIB_F32           *pX,
    uint32_t      k;
    uint32_t      r5, r3, r4, r2;
 
-#ifdef FFTLIB_CHECK_PARAMS
-   /* status = FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn ( */
-   /*     pX, bufParamsX, pW, bufParamsW, pY, bufParamsY); */
-   if (status == FFTLIB_SUCCESS)
-#endif
    {
-      numPoints       = (bufParamsX->dim_x) >> 1;
+      numPoints       = pKerPrivArgs->numPoints;
       numPointsPerDft = numPoints;
       pWLocal         = pW;
 
@@ -483,49 +473,6 @@ FFTLIB_fft1d_i32fc_c32fc_o32fc_cn(FFTLIB_F32           *pX,
             pY[2U * k]       = pX[2U * kBitr];
             pY[(2U * k) + 1U] = pX[(2U * kBitr) + 1U];
          }
-      }
-   }
-   return (status);
-}
-
-FFTLIB_STATUS
-FFTLIB_fft1d_i32fc_c32fc_o32fc_checkParams_cn(FFTLIB_F32           *pX,
-                                              FFTLIB_bufParams1D_t *bufParamsX,
-                                              FFTLIB_F32           *pW,
-                                              FFTLIB_bufParams1D_t *bufParamsW,
-                                              FFTLIB_F32           *pY,
-                                              FFTLIB_bufParams1D_t *bufParamsY)
-{
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if ((bufParamsX->dim_x != bufParamsW->dim_x) || (bufParamsX->dim_x != bufParamsY->dim_x)) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != (uint32_t) FFTLIB_FLOAT32) ||
-            (bufParamsW->data_type != (uint32_t) FFTLIB_FLOAT32) ||
-            (bufParamsY->data_type != (uint32_t) FFTLIB_FLOAT32)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else {
-      // Check if number is a power of {2, 3, 5} only (2^a * 3^b * 5^c)
-      uint32_t temp = bufParamsX->dim_x / 2U;  // Get actual numPoints
-      uint32_t i;
-
-      for (i = 0; i < 32U && (temp % 5U == 0U); ++i) {
-         temp /= 5U;
-      }
-      for (i = 0; i < 32U && (temp % 3U == 0U); ++i) {
-         temp /= 3U;
-      }
-      for (i = 0; i < 32U && (temp % 2U == 0U); ++i) {
-         temp /= 2U;
-      }
-
-      if (temp != 1) {
-         status = FFTLIB_ERR_INVALID_DIMENSION;  // Has prime factors other than 2, 3 and 5
       }
    }
    return (status);

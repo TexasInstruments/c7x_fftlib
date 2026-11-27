@@ -277,6 +277,10 @@
 #include "test_data/staticRefCase100.h"
 #endif
 
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 110))
+#include "test_data/staticRefCase110.h"
+#endif
+
 static fft1d_i32fc_c32fc_o32fc_testParams_t testParams[] = {
 
 #if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 1))
@@ -1366,6 +1370,16 @@ static fft1d_i32fc_c32fc_o32fc_testParams_t testParams[] = {
         NULL,                // randomOut
         21870,               // numPoints
         109,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 110))
+    {
+        STATIC,              // test pattern
+        staticRefIn110,      // staticIn
+        staticRefOut110,     // staticOut
+        32,                  // numPoints
+        110,                 // test ID
     },
 #endif
 

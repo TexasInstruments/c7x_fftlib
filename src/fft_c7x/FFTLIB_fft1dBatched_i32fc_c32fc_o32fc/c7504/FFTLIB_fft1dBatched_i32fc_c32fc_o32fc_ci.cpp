@@ -2,9 +2,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "../FFTLIB_fft1dBatched_i32fc_c32fc_o32fc.h"
+#include "../FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_priv.h"
+#include "../../../common/FFTLIB_permute.h"
 
 #define TRACE_ON (0)
+
+#define DFTTW1 (0.30901699437494745f)  /* cos(72)  */
+#define DFTTW2 (-0.80901699437494734f) /* cos(144) */
+#define DFTTW3 (0.95105651629515353f)  /* sin(72)  */
+#define DFTTW4 (0.58778525229247325f)  /* sin(144) */
+
+#define RADIX3_DFTTW1 (-0.5f)                /* cos(120) */
+#define RADIX3_DFTTW2 (0.86602540378443871f) /* sin(120) */
 
 #if TRACE_ON
 #include "../../../common/printv.h"
@@ -20,25 +29,23 @@
 /* SE params for radix-5 */
 #define SE_RADIX5_PARAM_OFFSET (SE_PARAM_BASE)
 #define SE_RADIX5_TWID_PARAM_OFFSET (SE_RADIX5_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SE_RADIX5_LOOP1_PARAM_OFFSET (SE_RADIX5_TWID_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SE0_RADIX5_REORDER_PARAM_OFFSET (SE_RADIX5_LOOP1_PARAM_OFFSET + SE_PARAM_SIZE)
+#define SE0_RADIX5_REORDER_PARAM_OFFSET (SE_RADIX5_TWID_PARAM_OFFSET + SE_PARAM_SIZE)
 #define SE1_RADIX5_REORDER_PARAM_OFFSET (SE0_RADIX5_REORDER_PARAM_OFFSET + SE_PARAM_SIZE)
 /* SA params for radix-5 */
 #define SA_RADIX5_PARAM_OFFSET (SE1_RADIX5_REORDER_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SA_RADIX5_LOOP1_PARAM_OFFSET (SA_RADIX5_PARAM_OFFSET + SA_PARAM_SIZE)
-#define SA0_RADIX5_REORDER_PARAM_OFFSET (SA_RADIX5_LOOP1_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SA0_RADIX5_REORDER_PARAM_OFFSET (SA_RADIX5_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SA1_RADIX5_REORDER_PARAM_OFFSET (SA0_RADIX5_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SA2_RADIX5_REORDER_PARAM_OFFSET (SA1_RADIX5_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
 /* SE params for radix-3 */
-#define SE_RADIX3_PARAM_OFFSET (SA1_RADIX5_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SE_RADIX3_PARAM_OFFSET (SA2_RADIX5_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SE_RADIX3_TWID_PARAM_OFFSET (SE_RADIX3_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SE_RADIX3_LOOP1_PARAM_OFFSET (SE_RADIX3_TWID_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SE0_RADIX3_REORDER_PARAM_OFFSET (SE_RADIX3_LOOP1_PARAM_OFFSET + SE_PARAM_SIZE)
+#define SE0_RADIX3_REORDER_PARAM_OFFSET (SE_RADIX3_TWID_PARAM_OFFSET + SE_PARAM_SIZE)
 /* SA params for radix-3 */
 #define SA_RADIX3_PARAM_OFFSET (SE0_RADIX3_REORDER_PARAM_OFFSET + SE_PARAM_SIZE)
-#define SA_RADIX3_LOOP1_PARAM_OFFSET (SA_RADIX3_PARAM_OFFSET + SA_PARAM_SIZE)
-#define SA0_RADIX3_REORDER_PARAM_OFFSET (SA_RADIX3_LOOP1_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SA0_RADIX3_REORDER_PARAM_OFFSET (SA_RADIX3_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SA1_RADIX3_REORDER_PARAM_OFFSET (SA0_RADIX3_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
 /* SE params for radix-4 / radix-2 */
-#define SE_LOOP1_PARAM_OFFSET (SA0_RADIX3_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
+#define SE_LOOP1_PARAM_OFFSET (SA1_RADIX3_REORDER_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SE_LOOP2_PARAM_OFFSET (SE_LOOP1_PARAM_OFFSET + SE_PARAM_SIZE)
 #define SE_LOOP3_PARAM_OFFSET (SE_LOOP2_PARAM_OFFSET + SE_PARAM_SIZE)
 #define SE_LOOP4_PARAM_OFFSET (SE_LOOP3_PARAM_OFFSET + SE_PARAM_SIZE)
@@ -52,70 +59,228 @@
 #define SA_LOOP3_PARAM_OFFSET (SA_LOOP2_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SA_LOOP4_PARAM_OFFSET (SA_LOOP3_PARAM_OFFSET + SA_PARAM_SIZE)
 #define SA_LOOP6_PARAM_OFFSET (SA_LOOP4_PARAM_OFFSET + SA_PARAM_SIZE)
-#define STAGE_INFO_OFFSET (SA_LOOP6_PARAM_OFFSET + SA_PARAM_SIZE)
 
-#define STAGE_R5_ITER_CNT  (8U)
-#define STAGE_R5_DIM_CNT   (9U)
-#define STAGE_R5_DIM0      (10U)
-#define STAGE_R5_TAIL_ICNT (11U)
-#define STAGE_R5_TAIL_DIM  (12U)
-#define STAGE_R3_ITER_CNT  (13U)
-#define STAGE_R3_DIM_CNT   (14U)
-#define STAGE_R3_DIM0      (15U)
-#define STAGE_R3_TAIL_ICNT (16U)
-#define STAGE_R3_TAIL_DIM  (17U)
 
 FFTLIB_STATUS
-FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
-                                           FFTLIB_bufParams1D_t *bufParamsX,
-                                           FFTLIB_F32           *pW,
-                                           FFTLIB_bufParams1D_t *bufParamsW,
-                                           FFTLIB_F32           *pY,
-                                           FFTLIB_bufParams1D_t *bufParamsY,
-                                           uint32_t              numPoints,
-                                           uint32_t              numChannels,
-                                           void                 *pBlock)
+FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixPowOf2_init_ci(
+    FFTLIB_kernelHandle                                   handle,
+    const FFTLIB_bufParams1D_t                           *bufParamsX,
+    const FFTLIB_bufParams1D_t                           *bufParamsW,
+    const FFTLIB_bufParams1D_t                           *bufParamsY,
+    const FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_InitArgs *pKerInitArgs)
 {
    FFTLIB_STATUS status = FFTLIB_SUCCESS;
 
-#if defined(FFTLIB_CHECK_PARAMS) || defined(FFTLIB_FFT1DBATCHED_I32FC_C32FC_O32FC_CHECK_PARAMS)
-   /* status = FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_checkParams ( */
-   /*     pX, bufParamsX, pW, bufParamsW, pY, bufParamsY, numPoints,
-    * numChannels, */
-   /*     pBlock); */
-   if (status == FFTLIB_SUCCESS)
-#endif
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerInitArgs->numPoints;
+   uint32_t numChannels = pKerInitArgs->numChannels;
+
    {
       uint32_t         numPointsPerDft;
       uint32_t         seCnt1, seCnt2, seCnt3, seCnt4;
       uint32_t         seCnt6, seCnt7, seCnt8, seCnt9, seCnt10;
       uint32_t         seCnt11;
-      uint32_t numRadix5Stages = 0;
-      uint32_t numRadix3Stages = 0;
-      uint32_t numRadix4Stages = 0;
-      uint32_t numRadix2Stages = 0;
+      __SE_TEMPLATE_v1 se0_param;
+      __SE_TEMPLATE_v1 se1_param;
+      __SA_TEMPLATE_v1 sa0_param;
+
+      numPointsPerDft = numPoints;
+      seCnt1          = numPoints >> 2;
+      seCnt2          = numPoints >> 4;
+      seCnt3          = 1;
+      seCnt4          = pKerPrivArgs->bitRevPoints >> 2;
+      seCnt6          = seCnt3 * numChannels;
+      seCnt7          = (numPoints * numChannels >> 4) > 1 ? numPoints * numChannels >> 4 : 1;
+      seCnt8          = numPoints * numChannels;
+      seCnt9          = (numPoints * numChannels > 16) ? numPoints * numChannels : 16;
+      seCnt10         = (numPoints * numChannels >> 5) > 1 ? numPoints * numChannels >> 5 : 1;
+      seCnt11         = (numPoints * numChannels > 32) ? numPoints * numChannels : 32;
 
       uint32_t elementSize = c7x::element_count_of<c7x::cfloat_vec>::value;
 
-      uint32_t stageTemp = numPoints;
-      while (stageTemp > 1U) {
-         if (stageTemp % 5U == 0U) {
-            numRadix5Stages++;
-            stageTemp /= 5U;
-         }
-         else if (stageTemp % 3U == 0U) {
-            numRadix3Stages++;
-            stageTemp /= 3U;
-         }
-         else if (stageTemp % 4U == 0U) {
-            numRadix4Stages++;
-            stageTemp /= 4U;
-         }
-         else if (stageTemp % 2U == 0U) {
-            numRadix2Stages++;
-            stageTemp /= 2U;
-         }
-      }
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = elementSize;
+      se0_param.ICNT1 = 2;           /* Quarters fetched in order 0, N/2, N/4, 3N/4 */
+      se0_param.DIM1  = seCnt1 << 1;
+      se0_param.ICNT2 = 2;
+      se0_param.DIM2  = seCnt1;
+      se0_param.ICNT3 = seCnt2;      /* Number of 8-point fetches within each  */
+      se0_param.DIM3  = elementSize; /* quarter                                */
+      se0_param.ICNT4 = seCnt6;      /* Number of DFT's for all channels  */
+      se0_param.DIM4  = numPointsPerDft;
+
+      se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT  = __SE_DIMFMT_5D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP1_PARAM_OFFSET)) = se0_param;
+
+      se1_param       = __gen_SE_TEMPLATE_v1();
+      se1_param.ICNT0 = elementSize;
+      se1_param.ICNT1 = 3;
+      se1_param.DIM1  = seCnt1; /* Twiddle factors for x1, x2 and x3      */
+      se1_param.ICNT2 = seCnt2; /* Number of 8-point fetches within each  */
+      se1_param.DIM2  = elementSize;
+      se1_param.ICNT3 = seCnt6; /* Number of DFT's for all channels       */
+      se1_param.DIM3  = 0;
+
+      se1_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      se1_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se1_param.DIMFMT  = __SE_DIMFMT_4D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET)) = se1_param;
+
+      sa0_param       = __gen_SA_TEMPLATE_v1();
+      sa0_param.ICNT0 = elementSize;
+      sa0_param.ICNT1 = 4;
+      sa0_param.DIM1  = seCnt1; /* Save to each of the 4 quarters         */
+      sa0_param.ICNT2 = seCnt2; /* Number of 8-point stores within each   */
+      sa0_param.DIM2  = elementSize;
+      sa0_param.ICNT3 = seCnt6;
+      sa0_param.DIM3  = numPointsPerDft; /* Number of DFT's for all channels */
+
+      sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+      sa0_param.DIMFMT = __SA_DIMFMT_4D;
+      *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP1_PARAM_OFFSET)) = sa0_param;
+
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = elementSize;
+      se0_param.ICNT1 = 1;
+      se0_param.DIM1  = 16; /* Process two 16-point DFTs in one shot  */
+      se0_param.ICNT2 = seCnt7;
+      se0_param.DIM2  = 16;
+
+      se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      /* se0_param.TRANSPOSE = */
+      /*     __SE_TRANSPOSE_256BIT; /\* Using 256BIT transpose required  *\/ */
+      /*                            /\* 16-byte alignment on pX          *\/ */
+      se0_param.VECLEN = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT = __SE_DIMFMT_3D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP2_PARAM_OFFSET)) = se0_param;
+
+      sa0_param       = __gen_SA_TEMPLATE_v1();
+      sa0_param.ICNT0 = seCnt8; /* Input buffer must be at least 32
+                                 * elements long even though
+                                 * numPoints*numChannels = 16             */
+
+      sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+      sa0_param.DIMFMT = __SA_DIMFMT_1D;
+      *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP2_PARAM_OFFSET)) = sa0_param;
+
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = seCnt8;
+
+      se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT  = __SE_DIMFMT_1D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET)) = se0_param;
+
+      sa0_param       = __gen_SA_TEMPLATE_v1();
+      sa0_param.ICNT0 = seCnt8;
+
+      sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+      sa0_param.DIMFMT = __SA_DIMFMT_1D;
+      *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET)) = sa0_param;
+
+      /* The following SE configuration may cause sub-optimal
+         * tile in SE because second row of tile starts in the
+         * middle of first row                                  */
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = 4;
+      se0_param.ICNT1 = 8;
+      se0_param.DIM1  = 4;
+      se0_param.ICNT2 = seCnt7;
+      se0_param.DIM2  = 32;
+
+      se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+      se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT    = __SE_DIMFMT_3D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP4_PARAM_OFFSET)) = se0_param;
+
+      sa0_param       = __gen_SA_TEMPLATE_v1();
+      sa0_param.ICNT0 = seCnt9; /* Input buffer must be at least 32
+                                 * elements long even though
+                                 * numPoints*numChannels = 16             */
+
+      sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+      sa0_param.DIMFMT = __SA_DIMFMT_1D;
+      *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP4_PARAM_OFFSET)) = sa0_param;
+
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = seCnt4; /* Fetch consecutive four points for DFT  */
+      se0_param.ICNT1 = elementSize;
+      se0_param.DIM1  = seCnt4;
+      se0_param.ICNT2 = pKerPrivArgs->numBitRevGrps;
+      se0_param.DIM2  = pKerPrivArgs->bitRevPoints;
+
+      se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_NOSWAP;
+      se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+      se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT    = __SE_DIMFMT_3D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET)) = se0_param;
+
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = 8;
+      se0_param.ICNT1 = 8;
+      se0_param.DIM1  = 8;
+      se0_param.ICNT2 = seCnt10;
+      se0_param.DIM2  = 64;
+
+      se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+      se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+      se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT    = __SE_DIMFMT_3D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP6_PARAM_OFFSET)) = se0_param;
+
+      sa0_param       = __gen_SA_TEMPLATE_v1();
+      sa0_param.ICNT0 = seCnt11; /* Input buffer must be at least 64
+                                    * elements long even though
+                                    * numPoints*numChannels = 32             */
+
+      sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+      sa0_param.DIMFMT = __SA_DIMFMT_1D;
+      *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP6_PARAM_OFFSET)) = sa0_param;
+
+      se0_param       = __gen_SE_TEMPLATE_v1();
+      se0_param.ICNT0 = seCnt4; /* Fetch consecutive four points for DFT  */
+      se0_param.ICNT1 = elementSize;
+      se0_param.DIM1  = seCnt4;
+      se0_param.ICNT2 = pKerPrivArgs->numBitRevGrps;
+      se0_param.DIM2  = pKerPrivArgs->bitRevPoints;
+
+      se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_NOSWAP;
+      se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+      se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
+      se0_param.DIMFMT    = __SE_DIMFMT_3D;
+      *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP7_PARAM_OFFSET)) = se0_param;
+   }
+   return (status);
+}
+
+FFTLIB_STATUS
+FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixNonPowOf2_init_ci(
+    FFTLIB_kernelHandle                                   handle,
+    const FFTLIB_bufParams1D_t                           *bufParamsX,
+    const FFTLIB_bufParams1D_t                           *bufParamsW,
+    const FFTLIB_bufParams1D_t                           *bufParamsY,
+    const FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_InitArgs *pKerInitArgs)
+{
+   FFTLIB_STATUS status = FFTLIB_SUCCESS;
+
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerInitArgs->numPoints;
+   uint32_t numChannels = pKerInitArgs->numChannels;
+
+   {
+      uint32_t numRadix5Stages = pKerPrivArgs->numRadix5Stages;
+      uint32_t numRadix3Stages = pKerPrivArgs->numRadix3Stages;
+      uint32_t numRadix4Stages = pKerPrivArgs->numRadix4Stages;
+      uint32_t numRadix2Stages = pKerPrivArgs->numRadix2Stages;
+
+      uint32_t elementSize = c7x::element_count_of<c7x::cfloat_vec>::value;
 
       uint32_t numBitRevGrps = 1U;
       uint32_t numDigitRevGrps = 1U;
@@ -134,39 +299,14 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
 
       uint32_t bitRevChannels = numChannels * numBitRevGrps;
 
-      uint32_t *pStageInfo = (uint32_t *) ((uint8_t *) pBlock + STAGE_INFO_OFFSET);
 
-      pStageInfo[0]        = numRadix5Stages;
-      pStageInfo[1]        = numRadix3Stages;
-      pStageInfo[2]        = numRadix4Stages;
-      pStageInfo[3]        = numRadix2Stages;
-      pStageInfo[4]        = bitRevChannels;
-      pStageInfo[5]        = bitRevPoints;
-      pStageInfo[6]        = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix3Stages == 0U && numRadix5Stages > 0U) ? 1U : 0U;
-      pStageInfo[7]        = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix5Stages == 0U && numRadix3Stages > 0U) ? 1U : 0U;
+      pKerPrivArgs->numBitRevGrps   = bitRevChannels;
+      pKerPrivArgs->bitRevPoints    = bitRevPoints;
+      pKerPrivArgs->pureRadix5      = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix3Stages == 0U && numRadix5Stages > 0U) ? 1U : 0U;
+      pKerPrivArgs->pureRadix3      = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix5Stages == 0U && numRadix3Stages > 0U) ? 1U : 0U;
 
-      pStageInfo[STAGE_R5_ITER_CNT]  = 1U;
-      pStageInfo[STAGE_R5_DIM_CNT]   = 0U;
-      pStageInfo[STAGE_R5_DIM0]      = 0U;
-      pStageInfo[STAGE_R5_TAIL_ICNT] = 0U;
-      pStageInfo[STAGE_R5_TAIL_DIM]  = 0U;
-      pStageInfo[STAGE_R3_ITER_CNT]  = 1U;
-      pStageInfo[STAGE_R3_DIM_CNT]   = 0U;
-      pStageInfo[STAGE_R3_DIM0]      = 0U;
-      pStageInfo[STAGE_R3_TAIL_ICNT] = 0U;
-      pStageInfo[STAGE_R3_TAIL_DIM]  = 0U;
-
-      numPointsPerDft = numPoints;
-      seCnt1          = numPoints >> 2;
-      seCnt2          = numPoints >> 4;
-      seCnt3          = 1;
-      seCnt4          = pStageInfo[5] >> 2;
-      seCnt6          = seCnt3 * numChannels;
-      seCnt7          = (numPoints * numChannels >> 4) > 1 ? numPoints * numChannels >> 4 : 1;
-      seCnt8          = numPoints * numChannels;
-      seCnt9          = (numPoints * numChannels > 16) ? numPoints * numChannels : 16;
-      seCnt10         = (numPoints * numChannels >> 5) > 1 ? numPoints * numChannels >> 5 : 1;
-      seCnt11         = (numPoints * numChannels > 32) ? numPoints * numChannels : 32;
+      pKerPrivArgs->r5Sa2IterCnt = 1U;
+      pKerPrivArgs->r3Sa1IterCnt = 1U;
 
       __SE_TEMPLATE_v1 se0_param = __gen_SE_TEMPLATE_v1();
       __SE_TEMPLATE_v1 se1_param = __gen_SE_TEMPLATE_v1();
@@ -186,6 +326,7 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
          se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
          se0_param.DIMFMT  = __SE_DIMFMT_5D;
+         se0_param.DECDIM1 = __SE_DECDIM_DIM2;
          *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_PARAM_OFFSET)) = se0_param;
 
          se0_param.ICNT0 = elementSize;
@@ -194,33 +335,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          se0_param.ICNT2 = numPoints / 5;
          se0_param.DIM2  = elementSize;
          se0_param.ICNT3 = numPoints / 5;
-         se0_param.DIM3  = elementSize;
+         se0_param.DIM3  = 0;
 
          se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
          se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
          se0_param.DIMFMT  = __SE_DIMFMT_4D;
          *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_TWID_PARAM_OFFSET)) = se0_param;
-
-         se0_param.ICNT0 = 1;
-         se0_param.ICNT1 = 5;
-         se0_param.DIM1  = 1;
-         se0_param.ICNT2 = numChannels;
-         se0_param.DIM2  = numPoints;
-
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_LOOP1_PARAM_OFFSET)) = se0_param;
-
-         sa0_param.ICNT0 = 1;
-         sa0_param.ICNT1 = 5;
-         sa0_param.DIM1  = 1;
-         sa0_param.ICNT2 = numChannels;
-         sa0_param.DIM2  = numPoints;
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_3D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX5_LOOP1_PARAM_OFFSET)) = sa0_param;
+         se0_param.DECDIM1 = __SE_DECDIM_DIM0;
 
          sa0_param.ICNT0 = elementSize;
          sa0_param.ICNT1 = 5;
@@ -232,148 +353,216 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          sa0_param.ICNT4 = numChannels;
          sa0_param.DIM4  = numPoints;
 
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_5D;
+         sa0_param.VECLEN  = c7x::sa_veclen<c7x::cfloat_vec>::value;
+         sa0_param.DIMFMT  = __SA_DIMFMT_5D;
+         sa0_param.DECDIM1 = __SA_DECDIM_DIM2;
          *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX5_PARAM_OFFSET)) = sa0_param;
+         sa0_param.DECDIM1 = __SA_DECDIM_DIM0;
 
-         se0_param.ICNT0     = numPoints / 5;
-         se0_param.ICNT1     = elementSize;
-         se0_param.DIM1      = numPoints / 5;
-         se0_param.ICNT2     = numChannels;
-         se0_param.DIM2      = numPoints;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+         if (numPoints == 5) {
+            se0_param.ICNT0 = 1;
+            se0_param.ICNT1 = 5;
+            se0_param.DIM1  = 1;
+            se0_param.ICNT2 = numChannels;
+            se0_param.DIM2  = numPoints;
 
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX5_REORDER_PARAM_OFFSET)) = se0_param;
+            se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+            se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+            se0_param.DIMFMT  = __SE_DIMFMT_3D;
+            *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX5_REORDER_PARAM_OFFSET)) = se0_param;
 
-         se0_param.ICNT0     = 1;
-         se0_param.ICNT1     = numPoints / 5;
-         se0_param.DIM1      = 1;
-         se0_param.ICNT2     = numChannels;
-         se0_param.DIM2      = numPoints;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_OFF;
+            sa0_param.ICNT0 = 1;
+            sa0_param.ICNT1 = 5;
+            sa0_param.DIM1  = 1;
+            sa0_param.ICNT2 = numChannels;
+            sa0_param.DIM2  = numPoints;
 
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE1_RADIX5_REORDER_PARAM_OFFSET)) = se0_param;
-
-         sa0_param.ICNT0  = 4;
-         uint32_t dimStride = numPoints;
-         sa0_param.ICNT1  = numChannels;
-         sa0_param.DIM1   = numPoints;
-         sa0_param.DIMFMT = __SA_DIMFMT_2D;
-         if (numRadix4Stages == 0 && numRadix2Stages == 0 && numRadix3Stages == 0) { 
-            if (numRadix5Stages > 1) {
-               dimStride /= 5U;
-               sa0_param.ICNT1  = 5;
-               sa0_param.DIM1   = dimStride;
-               sa0_param.ICNT2  = numChannels;
-               sa0_param.DIM2   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_3D;
-            }
-            if (numRadix5Stages > 2) {
-               dimStride /= 5U;
-               sa0_param.ICNT2  = 5;
-               sa0_param.DIM2   = dimStride;
-               sa0_param.ICNT3  = numChannels;
-               sa0_param.DIM3   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_4D;
-            }
-            if (numRadix5Stages > 3) {
-               dimStride /= 5U;
-               sa0_param.ICNT3  = 5;
-               sa0_param.DIM3   = dimStride;
-               sa0_param.ICNT4  = numChannels;
-               sa0_param.DIM4   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_5D;
-            }
-            if (numRadix5Stages > 4) {
-               dimStride /= 5U;
-               sa0_param.ICNT4  = 5;
-               sa0_param.DIM4   = dimStride;
-               sa0_param.ICNT5  = numChannels;
-               sa0_param.DIM5   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_6D;
-            }
-            if (numRadix5Stages > 5) {
-               dimStride /= 5U;
-               sa0_param.ICNT5  = 5;
-               sa0_param.DIM5   = dimStride;
-            }
+            sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+            sa0_param.DIMFMT = __SA_DIMFMT_3D;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET)) = sa0_param;
          }
          else {
-            uint32_t numPointsRadix4 = numPoints;
-            uint32_t stride          = 1;
-            while (numPointsRadix4 % 5 == 0) {
-               numPointsRadix4 = numPointsRadix4 / 5;
-               stride          = stride * 5;
-            }
-            sa0_param.ICNT0 = 4;
-            dimStride       = stride;
-            if (numRadix5Stages >= 1) {
-               sa0_param.ICNT1  = numPointsRadix4;
-               sa0_param.DIM1   = dimStride;
-               sa0_param.ICNT2  = numChannels;
-               sa0_param.DIM2   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_3D;
-            }
-            if (numRadix5Stages > 1) {
-               dimStride /= 5U;
-               sa0_param.ICNT2  = 5;
-               sa0_param.DIM2   = dimStride;
-               sa0_param.ICNT3  = numChannels;
-               sa0_param.DIM3   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_4D;
-            }
-            if (numRadix5Stages > 2) {
-               dimStride /= 5U;
-               sa0_param.ICNT3  = 5;
-               sa0_param.DIM3   = dimStride;
-               sa0_param.ICNT4  = numChannels;
-               sa0_param.DIM4   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_5D;
-            }
-            if (numRadix5Stages > 3) {
-               dimStride /= 5U;
-               sa0_param.ICNT4  = 5;
-               sa0_param.DIM4   = dimStride;
-               sa0_param.ICNT5  = numChannels;
-               sa0_param.DIM5   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_6D;
-            }
-            if (numRadix5Stages > 4) {
-               dimStride /= 5U;
-               sa0_param.ICNT5  = 5;
-               sa0_param.DIM5   = dimStride;
-            }
-         }
+            se0_param.ICNT0     = numPoints / 5;
+            se0_param.ICNT1     = elementSize;
+            se0_param.DIM1      = numPoints / 5;
+            se0_param.ICNT2     = numChannels;
+            se0_param.DIM2      = numPoints;
+            se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
 
-         uint32_t r5Total   = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix3Stages == 0U) ? numRadix5Stages : (numRadix5Stages + 1U);
-         uint32_t r5DimCnt  = (r5Total > 5U) ? (r5Total - 5U) : 0U;
-         uint32_t r5IterCnt = 1U;
-         uint32_t i;
-         if (r5DimCnt > 0U) {
-            pStageInfo[STAGE_R5_TAIL_ICNT] = numChannels;
-            pStageInfo[STAGE_R5_TAIL_DIM]  = numPoints;
-            r5IterCnt *= numChannels;
-            r5DimCnt--;
-         }
-         for (i = 0U; i < r5DimCnt; i++) {
-            r5IterCnt *= 5U;
-         }
-         pStageInfo[STAGE_R5_ITER_CNT] = r5IterCnt;
-         pStageInfo[STAGE_R5_DIM_CNT]  = r5DimCnt;
-         pStageInfo[STAGE_R5_DIM0]     = dimStride / 5U;
+            se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+            se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+            se0_param.DIMFMT  = __SE_DIMFMT_3D;
+            *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX5_REORDER_PARAM_OFFSET)) = se0_param;
 
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET)) = sa0_param;
+            se0_param.ICNT0     = 1;
+            se0_param.ICNT1     = numPoints / 5;
+            se0_param.DIM1      = 1;
+            se0_param.ICNT2     = numChannels;
+            se0_param.DIM2      = numPoints;
+            se0_param.TRANSPOSE = __SE_TRANSPOSE_OFF;
 
-         sa0_param.ICNT0  = 1;
-         sa0_param.VECLEN = c7x::sa_veclen<cfloat>::value;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX5_REORDER_PARAM_OFFSET)) = sa0_param;
+            se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+            se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+            se0_param.DIMFMT  = __SE_DIMFMT_3D;
+            *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE1_RADIX5_REORDER_PARAM_OFFSET)) = se0_param;
+
+            sa0_param.ICNT0  = 4;
+            uint32_t dimStride = numPoints;
+            sa0_param.ICNT1  = numChannels;
+            sa0_param.DIM1   = numPoints;
+            sa0_param.DIMFMT = __SA_DIMFMT_2D;
+            if (numRadix4Stages == 0 && numRadix2Stages == 0 && numRadix3Stages == 0) {
+               if (numRadix5Stages > 1) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT1  = 5;
+                  sa0_param.DIM1   = dimStride;
+                  sa0_param.ICNT2  = numChannels;
+                  sa0_param.DIM2   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_3D;
+               }
+               if (numRadix5Stages > 2) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT2  = 5;
+                  sa0_param.DIM2   = dimStride;
+                  sa0_param.ICNT3  = numChannels;
+                  sa0_param.DIM3   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_4D;
+               }
+               if (numRadix5Stages > 3) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT3  = 5;
+                  sa0_param.DIM3   = dimStride;
+                  sa0_param.ICNT4  = numChannels;
+                  sa0_param.DIM4   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_5D;
+               }
+               if (numRadix5Stages > 4) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT4  = 5;
+                  sa0_param.DIM4   = dimStride;
+                  sa0_param.ICNT5  = numChannels;
+                  sa0_param.DIM5   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_6D;
+               }
+               if (numRadix5Stages > 5) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT5  = 5;
+                  sa0_param.DIM5   = dimStride;
+               }
+            }
+            else {
+               uint32_t numPointsRadix4 = numPoints;
+               uint32_t stride          = 1;
+               while (numPointsRadix4 % 5 == 0) {
+                  numPointsRadix4 = numPointsRadix4 / 5;
+                  stride          = stride * 5;
+               }
+               sa0_param.ICNT0 = 4;
+               dimStride       = stride;
+               if (numRadix5Stages >= 1) {
+                  sa0_param.ICNT1  = numPointsRadix4;
+                  sa0_param.DIM1   = dimStride;
+                  sa0_param.ICNT2  = numChannels;
+                  sa0_param.DIM2   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_3D;
+               }
+               if (numRadix5Stages > 1) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT2  = 5;
+                  sa0_param.DIM2   = dimStride;
+                  sa0_param.ICNT3  = numChannels;
+                  sa0_param.DIM3   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_4D;
+               }
+               if (numRadix5Stages > 2) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT3  = 5;
+                  sa0_param.DIM3   = dimStride;
+                  sa0_param.ICNT4  = numChannels;
+                  sa0_param.DIM4   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_5D;
+               }
+               if (numRadix5Stages > 3) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT4  = 5;
+                  sa0_param.DIM4   = dimStride;
+                  sa0_param.ICNT5  = numChannels;
+                  sa0_param.DIM5   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_6D;
+               }
+               if (numRadix5Stages > 4) {
+                  dimStride /= 5U;
+                  sa0_param.ICNT5  = 5;
+                  sa0_param.DIM5   = dimStride;
+               }
+            }
+
+            uint32_t r5Total   = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix3Stages == 0U) ? numRadix5Stages : (numRadix5Stages + 1U);
+            uint32_t r5DimCnt  = (r5Total > 5U) ? (r5Total - 5U) : 0U;
+            uint32_t i;
+
+            uint32_t r5TailIcnt = 0U;
+            uint32_t r5TailDim  = 0U;
+
+            if (r5DimCnt > 0U) {
+               r5TailIcnt = numChannels;
+               r5TailDim  = numPoints;
+               r5DimCnt--;
+            }
+
+            /* SA2 for the digits outside SA0 */
+            __SA_TEMPLATE_v1 sa2_param = __gen_SA_TEMPLATE_v1();
+            uint32_t r5Sa2Dims    = r5DimCnt + ((r5TailIcnt != 0U) ? 1U : 0U);
+            uint32_t r5Sa2IterCnt = 1U;
+            uint32_t sa2Stride    = dimStride / 5U;
+            sa2_param.ICNT0  = 1;
+            sa2_param.VECLEN = c7x::sa_veclen<cfloat>::value;
+            sa2_param.DIMFMT = __SA_DIMFMT_1D;
+            if (r5Sa2Dims > 0U) {
+               sa2_param.ICNT1  = (r5DimCnt > 0U) ? 5U : r5TailIcnt;
+               sa2_param.DIM1   = (r5DimCnt > 0U) ? sa2Stride : r5TailDim;
+               sa2_param.DIMFMT = __SA_DIMFMT_2D;
+               sa2Stride       /= 5U;
+            }
+            if (r5Sa2Dims > 1U) {
+               sa2_param.ICNT2  = (r5DimCnt > 1U) ? 5U : r5TailIcnt;
+               sa2_param.DIM2   = (r5DimCnt > 1U) ? sa2Stride : r5TailDim;
+               sa2_param.DIMFMT = __SA_DIMFMT_3D;
+               sa2Stride       /= 5U;
+            }
+            if (r5Sa2Dims > 2U) {
+               sa2_param.ICNT3  = (r5DimCnt > 2U) ? 5U : r5TailIcnt;
+               sa2_param.DIM3   = (r5DimCnt > 2U) ? sa2Stride : r5TailDim;
+               sa2_param.DIMFMT = __SA_DIMFMT_4D;
+               sa2Stride       /= 5U;
+            }
+            if (r5Sa2Dims > 3U) {
+               sa2_param.ICNT4  = (r5DimCnt > 3U) ? 5U : r5TailIcnt;
+               sa2_param.DIM4   = (r5DimCnt > 3U) ? sa2Stride : r5TailDim;
+               sa2_param.DIMFMT = __SA_DIMFMT_5D;
+               sa2Stride       /= 5U;
+            }
+            if (r5Sa2Dims > 4U) {
+               sa2_param.ICNT5  = (r5DimCnt > 4U) ? 5U : r5TailIcnt;
+               sa2_param.DIM5   = (r5DimCnt > 4U) ? sa2Stride : r5TailDim;
+               sa2_param.DIMFMT = __SA_DIMFMT_6D;
+            }
+            for (i = 0U; i < r5DimCnt; i++) {
+               r5Sa2IterCnt *= 5U;
+            }
+            if (r5TailIcnt != 0U) {
+               r5Sa2IterCnt *= r5TailIcnt;
+            }
+            pKerPrivArgs->r5Sa2IterCnt = r5Sa2IterCnt;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA2_RADIX5_REORDER_PARAM_OFFSET)) = sa2_param;
+
+            sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET)) = sa0_param;
+
+            sa0_param.ICNT0  = 1;
+            sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX5_REORDER_PARAM_OFFSET)) = sa0_param;
+         }
       }
 
       if (numRadix3Stages > 0) {
@@ -390,6 +579,7 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
          se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
          se0_param.DIMFMT  = __SE_DIMFMT_5D;
+         se0_param.DECDIM1 = __SE_DECDIM_DIM2;
          *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_PARAM_OFFSET)) = se0_param;
 
          se0_param.ICNT0 = elementSize;
@@ -398,33 +588,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          se0_param.ICNT2 = numPoints / 3;
          se0_param.DIM2  = elementSize;
          se0_param.ICNT3 = numPoints / 3;
-         se0_param.DIM3  = elementSize;
+         se0_param.DIM3  = 0;
 
          se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
          se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
          se0_param.DIMFMT  = __SE_DIMFMT_4D;
          *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_TWID_PARAM_OFFSET)) = se0_param;
-
-         se0_param.ICNT0 = 1;
-         se0_param.ICNT1 = 3;
-         se0_param.DIM1  = 1;
-         se0_param.ICNT2 = numChannels;
-         se0_param.DIM2  = numPoints;
-
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_LOOP1_PARAM_OFFSET)) = se0_param;
-
-         sa0_param.ICNT0 = 1;
-         sa0_param.ICNT1 = 3;
-         sa0_param.DIM1  = 1;
-         sa0_param.ICNT2 = numChannels;
-         sa0_param.DIM2  = numPoints;
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_3D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX3_LOOP1_PARAM_OFFSET)) = sa0_param;
+         se0_param.DECDIM1 = __SE_DECDIM_DIM0;
 
          sa0_param.ICNT0 = elementSize;
          sa0_param.ICNT1 = 3;
@@ -436,359 +606,276 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_init(FFTLIB_F32           *pX,
          sa0_param.ICNT4 = numChannels;
          sa0_param.DIM4  = numPoints;
 
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_5D;
+         sa0_param.VECLEN  = c7x::sa_veclen<c7x::cfloat_vec>::value;
+         sa0_param.DIMFMT  = __SA_DIMFMT_5D;
+         sa0_param.DECDIM1 = __SA_DECDIM_DIM2;
          *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX3_PARAM_OFFSET)) = sa0_param;
+         sa0_param.DECDIM1 = __SA_DECDIM_DIM0;
 
-         se0_param.ICNT0     = digitRevNumPoints / 3;
-         se0_param.ICNT1     = 3;
-         se0_param.DIM1      = digitRevNumPoints / 3;
-         se0_param.ICNT2     = numDigitRevGrps * numChannels;
-         se0_param.DIM2      = digitRevNumPoints;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+         __SA_TEMPLATE_v1 sa1_param = __gen_SA_TEMPLATE_v1();
+         sa1_param.ICNT0  = 1;
+         sa1_param.VECLEN = c7x::sa_veclen<cfloat>::value;
+         sa1_param.DIMFMT = __SA_DIMFMT_1D;
+         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX3_REORDER_PARAM_OFFSET)) = sa1_param;
 
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET)) = se0_param;
+         if (numPoints == 3) {
+            se0_param.ICNT0 = 1;
+            se0_param.ICNT1 = 3;
+            se0_param.DIM1  = 1;
+            se0_param.ICNT2 = numChannels;
+            se0_param.DIM2  = numPoints;
 
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_OFF;
-         sa0_param.ICNT0  = 3;
-         sa0_param.ICNT1  = numChannels;
-         sa0_param.DIM1   = numPoints;
-         sa0_param.DIMFMT = __SA_DIMFMT_2D;
-         uint32_t dim3Stride = numPoints;
-         if (numRadix4Stages == 0 && numRadix2Stages == 0 && numRadix5Stages == 0) {
-            if (numRadix3Stages > 1) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT1  = 3;
-               sa0_param.DIM1   = dim3Stride;
-               sa0_param.ICNT2  = numChannels;
-               sa0_param.DIM2   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_3D;
-            }
-            if (numRadix3Stages > 2) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT2  = 3;
-               sa0_param.DIM2   = dim3Stride;
-               sa0_param.ICNT3  = numChannels;
-               sa0_param.DIM3   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_4D;
-            }
-            if (numRadix3Stages > 3) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT3  = 3;
-               sa0_param.DIM3   = dim3Stride;
-               sa0_param.ICNT4  = numChannels;
-               sa0_param.DIM4   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_5D;
-            }
-            if (numRadix3Stages > 4) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT4  = 3;
-               sa0_param.DIM4   = dim3Stride;
-               sa0_param.ICNT5  = numChannels;
-               sa0_param.DIM5   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_6D;
-            }
-            if (numRadix3Stages > 5) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT5  = 3;
-               sa0_param.DIM5   = dim3Stride;
-            }
+            se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+            se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+            se0_param.DIMFMT  = __SE_DIMFMT_3D;
+            *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET)) = se0_param;
+
+            sa0_param.ICNT0 = 1;
+            sa0_param.ICNT1 = 3;
+            sa0_param.DIM1  = 1;
+            sa0_param.ICNT2 = numChannels;
+            sa0_param.DIM2  = numPoints;
+
+            sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+            sa0_param.DIMFMT = __SA_DIMFMT_3D;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET)) = sa0_param;
          }
-         else if((numRadix4Stages > 0 || numRadix2Stages > 0 )&& numRadix5Stages == 0) {
-            uint32_t numPointsRadix4 = numPoints;
-            uint32_t stride          = 1;
-            while (numPointsRadix4 % 3 == 0) {
-               numPointsRadix4 = numPointsRadix4 / 3;
-               stride          = stride * 3;
+         else {
+            se0_param.ICNT0     = digitRevNumPoints / 3;
+            se0_param.ICNT1     = 3;
+            se0_param.DIM1      = digitRevNumPoints / 3;
+            se0_param.ICNT2     = numDigitRevGrps * numChannels;
+            se0_param.DIM2      = digitRevNumPoints;
+            se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
+
+            se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
+            se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
+            se0_param.DIMFMT  = __SE_DIMFMT_3D;
+            *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET)) = se0_param;
+
+            se0_param.TRANSPOSE = __SE_TRANSPOSE_OFF;
+            sa0_param.ICNT0  = 3;
+            sa0_param.ICNT1  = numChannels;
+            sa0_param.DIM1   = numPoints;
+            sa0_param.DIMFMT = __SA_DIMFMT_2D;
+            uint32_t dim3Stride = numPoints;
+            if (numRadix4Stages == 0 && numRadix2Stages == 0 && numRadix5Stages == 0) {
+               if (numRadix3Stages > 1) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT1  = 3;
+                  sa0_param.DIM1   = dim3Stride;
+                  sa0_param.ICNT2  = numChannels;
+                  sa0_param.DIM2   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_3D;
+               }
+               if (numRadix3Stages > 2) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT2  = 3;
+                  sa0_param.DIM2   = dim3Stride;
+                  sa0_param.ICNT3  = numChannels;
+                  sa0_param.DIM3   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_4D;
+               }
+               if (numRadix3Stages > 3) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT3  = 3;
+                  sa0_param.DIM3   = dim3Stride;
+                  sa0_param.ICNT4  = numChannels;
+                  sa0_param.DIM4   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_5D;
+               }
+               if (numRadix3Stages > 4) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT4  = 3;
+                  sa0_param.DIM4   = dim3Stride;
+                  sa0_param.ICNT5  = numChannels;
+                  sa0_param.DIM5   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_6D;
+               }
+               if (numRadix3Stages > 5) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT5  = 3;
+                  sa0_param.DIM5   = dim3Stride;
+               }
             }
-            sa0_param.ICNT0 = 3;
-            dim3Stride      = stride;
-            if (numRadix3Stages >= 1) {
-               sa0_param.ICNT1  = numPointsRadix4;
-               sa0_param.DIM1   = dim3Stride;
-               sa0_param.ICNT2  = numChannels;
-               sa0_param.DIM2   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_3D;
+            else if((numRadix4Stages > 0 || numRadix2Stages > 0 )&& numRadix5Stages == 0) {
+               uint32_t numPointsRadix4 = numPoints;
+               uint32_t stride          = 1;
+               while (numPointsRadix4 % 3 == 0) {
+                  numPointsRadix4 = numPointsRadix4 / 3;
+                  stride          = stride * 3;
+               }
+               sa0_param.ICNT0 = 3;
+               dim3Stride      = stride;
+               if (numRadix3Stages >= 1) {
+                  sa0_param.ICNT1  = numPointsRadix4;
+                  sa0_param.DIM1   = dim3Stride;
+                  sa0_param.ICNT2  = numChannels;
+                  sa0_param.DIM2   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_3D;
+               }
+               if (numRadix3Stages > 1) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT2  = 3;
+                  sa0_param.DIM2   = dim3Stride;
+                  sa0_param.ICNT3  = numChannels;
+                  sa0_param.DIM3   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_4D;
+               }
+               if (numRadix3Stages > 2) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT3  = 3;
+                  sa0_param.DIM3   = dim3Stride;
+                  sa0_param.ICNT4  = numChannels;
+                  sa0_param.DIM4   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_5D;
+               }
+               if (numRadix3Stages > 3) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT4  = 3;
+                  sa0_param.DIM4   = dim3Stride;
+                  sa0_param.ICNT5  = numChannels;
+                  sa0_param.DIM5   = numPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_6D;
+               }
+               if (numRadix3Stages > 4) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT5  = 3;
+                  sa0_param.DIM5   = dim3Stride;
+               }
             }
-            if (numRadix3Stages > 1) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT2  = 3;
-               sa0_param.DIM2   = dim3Stride;
-               sa0_param.ICNT3  = numChannels;
-               sa0_param.DIM3   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_4D;
-            }
-            if (numRadix3Stages > 2) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT3  = 3;
-               sa0_param.DIM3   = dim3Stride;
-               sa0_param.ICNT4  = numChannels;
-               sa0_param.DIM4   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_5D;
-            }
-            if (numRadix3Stages > 3) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT4  = 3;
-               sa0_param.DIM4   = dim3Stride;
-               sa0_param.ICNT5  = numChannels;
-               sa0_param.DIM5   = numPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_6D;
-            }
-            if (numRadix3Stages > 4) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT5  = 3;
-               sa0_param.DIM5   = dim3Stride;
-            }
-         }
-         else{
-            uint32_t numPointsRadix4 = digitRevNumPoints;
-            uint32_t stride          = 1U;
+            else{
+               uint32_t numPointsRadix4 = digitRevNumPoints;
+               uint32_t stride          = 1U;
          
-            while (numPointsRadix4 % 3 == 0) {
-               numPointsRadix4 = numPointsRadix4 / 3;
-               stride          = stride * 3U;
+               while (numPointsRadix4 % 3 == 0) {
+                  numPointsRadix4 = numPointsRadix4 / 3;
+                  stride          = stride * 3U;
+               }
+
+               sa0_param.ICNT0 = 3;
+               dim3Stride      = stride;
+               if (numRadix3Stages >= 1) {
+                  sa0_param.ICNT1  = numPointsRadix4;
+                  sa0_param.DIM1   = dim3Stride;
+                  sa0_param.ICNT2  = numDigitRevGrps * numChannels;
+                  sa0_param.DIM2   = digitRevNumPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_3D;
+               }
+               if (numRadix3Stages > 1) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT2  = 3;
+                  sa0_param.DIM2   = dim3Stride;
+                  sa0_param.ICNT3  = numDigitRevGrps * numChannels;
+                  sa0_param.DIM3   = digitRevNumPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_4D;
+               }
+               if (numRadix3Stages > 2) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT3  = 3;
+                  sa0_param.DIM3   = dim3Stride;
+                  sa0_param.ICNT4  = numDigitRevGrps * numChannels;
+                  sa0_param.DIM4   = digitRevNumPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_5D;
+               }
+               if (numRadix3Stages > 3) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT4  = 3;
+                  sa0_param.DIM4   = dim3Stride;
+                  sa0_param.ICNT5  = numDigitRevGrps * numChannels;
+                  sa0_param.DIM5   = digitRevNumPoints;
+                  sa0_param.DIMFMT = __SA_DIMFMT_6D;
+               }
+               if (numRadix3Stages > 4) {
+                  dim3Stride /= 3U;
+                  sa0_param.ICNT5  = 3;
+                  sa0_param.DIM5   = dim3Stride;
+               }
             }
 
-            sa0_param.ICNT0 = 3;
-            dim3Stride      = stride;
-            if (numRadix3Stages >= 1) {
-               sa0_param.ICNT1  = numPointsRadix4;
-               sa0_param.DIM1   = dim3Stride;
-               sa0_param.ICNT2  = numDigitRevGrps * numChannels;
-               sa0_param.DIM2   = digitRevNumPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_3D;
-            }
-            if (numRadix3Stages > 1) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT2  = 3;
-               sa0_param.DIM2   = dim3Stride;
-               sa0_param.ICNT3  = numDigitRevGrps * numChannels;
-               sa0_param.DIM3   = digitRevNumPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_4D;
-            }
-            if (numRadix3Stages > 2) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT3  = 3;
-               sa0_param.DIM3   = dim3Stride;
-               sa0_param.ICNT4  = numDigitRevGrps * numChannels;
-               sa0_param.DIM4   = digitRevNumPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_5D;
-            }
-            if (numRadix3Stages > 3) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT4  = 3;
-               sa0_param.DIM4   = dim3Stride;
-               sa0_param.ICNT5  = numDigitRevGrps * numChannels;
-               sa0_param.DIM5   = digitRevNumPoints;
-               sa0_param.DIMFMT = __SA_DIMFMT_6D;
-            }
-            if (numRadix3Stages > 4) {
-               dim3Stride /= 3U;
-               sa0_param.ICNT5  = 3;
-               sa0_param.DIM5   = dim3Stride;
-            }
-         }
+            uint32_t r3Total   = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix5Stages == 0U) ? numRadix3Stages : (numRadix3Stages + 1U);
+            uint32_t r3DimCnt  = (r3Total > 5U) ? (r3Total - 5U) : 0U;
+            uint32_t i;
 
-         uint32_t r3Total   = (numRadix4Stages == 0U && numRadix2Stages == 0U && numRadix5Stages == 0U) ? numRadix3Stages : (numRadix3Stages + 1U);
-         uint32_t r3DimCnt  = (r3Total > 5U) ? (r3Total - 5U) : 0U;
-         uint32_t r3IterCnt = 1U;
-         uint32_t i;
-         if (r3DimCnt > 0U) {
-            if (numRadix5Stages > 0U) {
-               pStageInfo[STAGE_R3_TAIL_ICNT] = numDigitRevGrps * numChannels;
-               pStageInfo[STAGE_R3_TAIL_DIM]  = digitRevNumPoints;
-               r3IterCnt *= (numDigitRevGrps * numChannels);
+            uint32_t r3TailIcnt = 0U;
+            uint32_t r3TailDim  = 0U;
+
+            if (r3DimCnt > 0U) {
+               if (numRadix5Stages > 0U) {
+                  r3TailIcnt = numDigitRevGrps * numChannels;
+                  r3TailDim  = digitRevNumPoints;
+               }
+               else {
+                  r3TailIcnt = numChannels;
+                  r3TailDim  = numPoints;
+               }
+               r3DimCnt--;
             }
-            else {
-               pStageInfo[STAGE_R3_TAIL_ICNT] = numChannels;
-               pStageInfo[STAGE_R3_TAIL_DIM]  = numPoints;
-               r3IterCnt *= numChannels;
+
+            /* SA1 for the digits outside SA0 */
+            uint32_t r3Sa1DimCnt  = (r3DimCnt > 5U) ? 5U : r3DimCnt;
+            uint32_t r3Sa1TailCnt = ((r3TailIcnt != 0U) && (r3Sa1DimCnt < 5U)) ? 1U : 0U;
+            uint32_t r3Sa1Dims    = r3Sa1DimCnt + r3Sa1TailCnt;
+            uint32_t r3Sa1IterCnt = 1U;
+            uint32_t sa1Stride    = dim3Stride / 3U;
+            if (r3Sa1Dims > 0U) {
+               sa1_param.ICNT1  = (r3Sa1DimCnt > 0U) ? 3U : r3TailIcnt;
+               sa1_param.DIM1   = (r3Sa1DimCnt > 0U) ? sa1Stride : r3TailDim;
+               sa1_param.DIMFMT = __SA_DIMFMT_2D;
+               sa1Stride       /= 3U;
             }
-            r3DimCnt--;
-         }
-         for (i = 0U; i < r3DimCnt; i++) {
-            r3IterCnt *= 3U;
-         }
-         pStageInfo[STAGE_R3_ITER_CNT] = r3IterCnt;
-         pStageInfo[STAGE_R3_DIM_CNT]  = r3DimCnt;
-         pStageInfo[STAGE_R3_DIM0]     = dim3Stride / 3U;
+            if (r3Sa1Dims > 1U) {
+               sa1_param.ICNT2  = (r3Sa1DimCnt > 1U) ? 3U : r3TailIcnt;
+               sa1_param.DIM2   = (r3Sa1DimCnt > 1U) ? sa1Stride : r3TailDim;
+               sa1_param.DIMFMT = __SA_DIMFMT_3D;
+               sa1Stride       /= 3U;
+            }
+            if (r3Sa1Dims > 2U) {
+               sa1_param.ICNT3  = (r3Sa1DimCnt > 2U) ? 3U : r3TailIcnt;
+               sa1_param.DIM3   = (r3Sa1DimCnt > 2U) ? sa1Stride : r3TailDim;
+               sa1_param.DIMFMT = __SA_DIMFMT_4D;
+               sa1Stride       /= 3U;
+            }
+            if (r3Sa1Dims > 3U) {
+               sa1_param.ICNT4  = (r3Sa1DimCnt > 3U) ? 3U : r3TailIcnt;
+               sa1_param.DIM4   = (r3Sa1DimCnt > 3U) ? sa1Stride : r3TailDim;
+               sa1_param.DIMFMT = __SA_DIMFMT_5D;
+               sa1Stride       /= 3U;
+            }
+            if (r3Sa1Dims > 4U) {
+               sa1_param.ICNT5  = (r3Sa1DimCnt > 4U) ? 3U : r3TailIcnt;
+               sa1_param.DIM5   = (r3Sa1DimCnt > 4U) ? sa1Stride : r3TailDim;
+               sa1_param.DIMFMT = __SA_DIMFMT_6D;
+               sa1Stride       /= 3U;
+            }
+            for (i = 0U; i < r3Sa1DimCnt; i++) {
+               r3Sa1IterCnt *= 3U;
+            }
+            if (r3Sa1TailCnt != 0U) {
+               r3Sa1IterCnt *= r3TailIcnt;
+            }
+            pKerPrivArgs->r3Sa1IterCnt = r3Sa1IterCnt;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX3_REORDER_PARAM_OFFSET)) = sa1_param;
         
 
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET)) = sa0_param;
+            sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
+            *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET)) = sa0_param;
+         }
       }
 
       if (numRadix4Stages > 0 || numRadix2Stages > 0) {
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = elementSize;
-         se0_param.ICNT1 = 4;
-         se0_param.DIM1  = seCnt1;      /* 4 quarters(Offsets: 0, N/4, N/2, 3N/4) */
-         se0_param.ICNT2 = seCnt2;      /* Number of 8-point fetches within each  */
-         se0_param.DIM2  = elementSize; /* quarter                                */
-         se0_param.ICNT3 = seCnt6;      /* Number of DFT's for all channels  */
-         se0_param.DIM3  = numPointsPerDft;
-
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_4D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP1_PARAM_OFFSET)) = se0_param;
-
-         se1_param       = __gen_SE_TEMPLATE_v1();
-         se1_param.ICNT0 = elementSize;
-         se1_param.ICNT1 = 3;
-         se1_param.DIM1  = seCnt1; /* Twiddle factors for x1, x2 and x3      */
-         se1_param.ICNT2 = seCnt2; /* Number of 8-point fetches within each  */
-         se1_param.DIM2  = elementSize;
-         se1_param.ICNT3 = seCnt6; /* Number of DFT's for all channels       */
-         se1_param.DIM3  = 0;
-
-         se1_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se1_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se1_param.DIMFMT  = __SE_DIMFMT_4D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET)) = se1_param;
-
-         sa0_param       = __gen_SA_TEMPLATE_v1();
-         sa0_param.ICNT0 = elementSize;
-         sa0_param.ICNT1 = 4;
-         sa0_param.DIM1  = seCnt1; /* Save to each of the 4 quarters         */
-         sa0_param.ICNT2 = seCnt2; /* Number of 8-point stores within each   */
-         sa0_param.DIM2  = elementSize;
-         sa0_param.ICNT3 = seCnt6;
-         sa0_param.DIM3  = numPointsPerDft; /* Number of DFT's for all channels */
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_4D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP1_PARAM_OFFSET)) = sa0_param;
-
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = elementSize;
-         se0_param.ICNT1 = 1;
-         se0_param.DIM1  = 16; /* Process two 16-point DFTs in one shot  */
-         se0_param.ICNT2 = seCnt7;
-         se0_param.DIM2  = 16;
-
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         /* se0_param.TRANSPOSE = */
-         /*     __SE_TRANSPOSE_256BIT; /\* Using 256BIT transpose required  *\/ */
-         /*                            /\* 16-byte alignment on pX          *\/ */
-         se0_param.VECLEN = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP2_PARAM_OFFSET)) = se0_param;
-
-         sa0_param       = __gen_SA_TEMPLATE_v1();
-         sa0_param.ICNT0 = seCnt8; /* Input buffer must be at least 32
-                                    * elements long even though
-                                    * numPoints*numChannels = 16             */
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_1D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP2_PARAM_OFFSET)) = sa0_param;
-
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = seCnt8;
-
-         se0_param.ELETYPE = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.VECLEN  = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT  = __SE_DIMFMT_1D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET)) = se0_param;
-
-         sa0_param       = __gen_SA_TEMPLATE_v1();
-         sa0_param.ICNT0 = seCnt8;
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_1D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET)) = sa0_param;
-
-         /* The following SE configuration may cause sub-optimal
-            * tile in SE because second row of tile starts in the
-            * middle of first row                                  */
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = 4;
-         se0_param.ICNT1 = 8;
-         se0_param.DIM1  = 4;
-         se0_param.ICNT2 = seCnt7;
-         se0_param.DIM2  = 32;
-
-         se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
-         se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT    = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP4_PARAM_OFFSET)) = se0_param;
-
-         sa0_param       = __gen_SA_TEMPLATE_v1();
-         sa0_param.ICNT0 = seCnt9; /* Input buffer must be at least 32
-                                    * elements long even though
-                                    * numPoints*numChannels = 16             */
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_1D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP4_PARAM_OFFSET)) = sa0_param;
-
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = seCnt4; /* Fetch consecutive four points for DFT  */
-         se0_param.ICNT1 = elementSize;
-         se0_param.DIM1  = seCnt4;
-         se0_param.ICNT2 = pStageInfo[4];
-         se0_param.DIM2  = pStageInfo[5];
-
-         se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
-         se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT    = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET)) = se0_param;
-
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = 8;
-         se0_param.ICNT1 = 8;
-         se0_param.DIM1  = 8;
-         se0_param.ICNT2 = seCnt10;
-         se0_param.DIM2  = 64;
-
-         se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
-         se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT    = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP6_PARAM_OFFSET)) = se0_param;
-
-         sa0_param       = __gen_SA_TEMPLATE_v1();
-         sa0_param.ICNT0 = seCnt11; /* Input buffer must be at least 64
-                                       * elements long even though
-                                       * numPoints*numChannels = 32             */
-
-         sa0_param.VECLEN = c7x::sa_veclen<c7x::cfloat_vec>::value;
-         sa0_param.DIMFMT = __SA_DIMFMT_1D;
-         *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP6_PARAM_OFFSET)) = sa0_param;
-
-         se0_param       = __gen_SE_TEMPLATE_v1();
-         se0_param.ICNT0 = seCnt4; /* Fetch consecutive four points for DFT  */
-         se0_param.ICNT1 = elementSize;
-         se0_param.DIM1  = seCnt4;
-         se0_param.ICNT2 = pStageInfo[4];
-         se0_param.DIM2  = pStageInfo[5];
-
-         se0_param.ELETYPE   = __SE_ELETYPE_32BIT_CMPLX_SWAP;
-         se0_param.TRANSPOSE = __SE_TRANSPOSE_64BIT;
-         se0_param.VECLEN    = c7x::se_veclen<c7x::cfloat_vec>::value;
-         se0_param.DIMFMT    = __SE_DIMFMT_3D;
-         *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP7_PARAM_OFFSET)) = se0_param;
+         status = FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixPowOf2_init_ci(handle, bufParamsX, bufParamsW, bufParamsY,
+                                                                            pKerInitArgs);
       }
    }
    return (status);
 }
 
 FFTLIB_STATUS
-FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
-                                             FFTLIB_bufParams1D_t *bufParamsX,
-                                             FFTLIB_F32           *pW,
-                                             FFTLIB_bufParams1D_t *bufParamsW,
-                                             FFTLIB_F32           *pY,
-                                             FFTLIB_bufParams1D_t *bufParamsY,
-                                             uint32_t              numPoints,
-                                             uint32_t              numChannels,
-                                             void                 *pBlock)
+FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixPowOf2_exec_ci(FFTLIB_kernelHandle handle,
+                                                          FFTLIB_F32         *pX,
+                                                          FFTLIB_F32         *pW,
+                                                          FFTLIB_F32         *pY)
 {
    uint32_t      k, l;
    FFTLIB_STATUS status = FFTLIB_SUCCESS;
@@ -800,13 +887,6 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
    __SE_TEMPLATE_v1 se0_param;
    __SE_TEMPLATE_v1 se1_param;
    __SA_TEMPLATE_v1 sa0_param;
-   __SA_TEMPLATE_v1 sa1_param;
-
-   cfloat *pSrc;
-   cfloat *pDst;
-
-   // unused variable #if 0 section in file
-   /* cfloat *restrict pYLocal; */
 
    cfloat *restrict pWLocal;
    cfloat *restrict pY0;
@@ -821,55 +901,1264 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
    typedef typename c7x::cfloat_vec CV;
    typedef CV                      *CVP;
 
-   /* typedef typename c7x::float_vec V; */
-   /* typedef V* VP; */
+   typedef typename c7x::float_vec V;
+   typedef V                      *VP;
+
+   CV vX_0, vX_N_4, vX_N_2, vX_3N_4;
+   CV vSum1, vSum2, vDiff1, vDiff2;
+   CV vTwX1, vTwX2, vTwX3;
+   CV vX0Temp, vX1Temp, vX2Temp, vX3Temp;
+   CV vX0, vX1, vX2, vX3;
+   CV vX_0_1, vX_N_4_1, vX_N_2_1, vX_3N_4_1;
+   CV vSum1_1, vSum2_1, vDiff1_1, vDiff2_1;
+   CV vX0_1, vX1_1, vX2_1, vX3_1;
+   CV vX0_2PtDft_1, vX0_2PtDft_2;
+   CV vX1_2PtDft_1, vX1_2PtDft_2;
+   CV vX2_2PtDft_1, vX2_2PtDft_2;
+   CV vX3_2PtDft_1, vX3_2PtDft_2;
+   cfloat twTemp;
+
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock         = pKerPrivArgs->bufPblock;
+   uint32_t numPoints      = pKerPrivArgs->numPoints;
+   uint32_t numChannels    = pKerPrivArgs->numChannels;
+   uint32_t bitRevChannels = pKerPrivArgs->numBitRevGrps;
+   uint32_t bitRevPoints   = pKerPrivArgs->bitRevPoints;
+   cfloat  *pSrc           = (cfloat *) pX;
+   cfloat  *pDst           = (cfloat *) pY;
+
+   numPointsPerDft = bitRevPoints;
+   seCnt3          = numPoints / numPointsPerDft;
+   pWLocal         = (cfloat *) pW;
+
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP1_PARAM_OFFSET));
+   se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET));
+   sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP1_PARAM_OFFSET));
+   seCnt1    = numPointsPerDft >> 2;
+   seCnt2    = numPointsPerDft >> 4;
+
+   while (numPointsPerDft >= 16) {
+
+      seCnt6          = seCnt3 * numChannels;
+      se0_param.ICNT1 = 2;
+      se0_param.DIM1  = seCnt1 << 1; /* Quarters in order 0, N/2, N/4, 3N/4 */
+      se0_param.ICNT2 = 2;
+      se0_param.DIM2  = seCnt1;
+      se0_param.ICNT3 = seCnt2;
+      se0_param.DIM3  = 4; /* Number of 8-point fetches within each quarter */
+      se0_param.ICNT4 = seCnt6;
+      se0_param.DIM4  = numPointsPerDft; /* Number of DFT's for all channels    */
+      __SE0_OPEN((void *) pSrc, se0_param);
+
+      se1_param.ICNT1 = 3;
+      se1_param.DIM1  = seCnt1; /* Twiddle factors for x1, x2 and x3      */
+      se1_param.ICNT2 = seCnt2; /* Number of 8-point fetches within each  quarter*/
+      se1_param.DIM2  = 4;
+      se1_param.ICNT3 = seCnt6; /* Number of DFT's for all channels       */
+      se1_param.DIM3  = 0;
+      __SE1_OPEN((void *) pWLocal, se1_param);
+
+      sa0_param.ICNT1 = 4;
+      sa0_param.DIM1  = seCnt1; /* Save to each of the 4 quarters         */
+      sa0_param.ICNT2 = seCnt2;
+      sa0_param.DIM2  = 4;
+      /* Number of 8-point stores within each quarter */
+      sa0_param.ICNT3 = seCnt6;
+      sa0_param.DIM3  = numPointsPerDft; /* Number of DFT's */
+      __SA0_OPEN(sa0_param);
+
+      /* Loop is unrolled twice for better optimization */
+      for (k = 0; k < numPoints * numChannels; k += 32) {
+
+         /* First iteration of loop unroll */
+         vX_0    = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+         vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
+
+         vSum1  = vX_0 + vX_N_2;
+         vSum2  = vX_N_4 + vX_3N_4;
+         vDiff1 = vX_0 - vX_N_2;
+         vDiff2 = vX_N_4 - vX_3N_4;
+
+         vTwX1 = c7x::strm_eng<1, CV>::get_adv();
+         vTwX2 = c7x::strm_eng<1, CV>::get_adv();
+         vTwX3 = c7x::strm_eng<1, CV>::get_adv();
+
+         vX0Temp = vSum1 + vSum2;
+         vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
+         vX2Temp = vSum1 - vSum2;
+         vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
+
+         vX0 = vX0Temp;
+         vX1 = __complex_multiply(vX1Temp, vTwX1);
+         vX2 = __complex_multiply(vX2Temp, vTwX2);
+         vX3 = __complex_multiply(vX3Temp, vTwX3);
+
+         __vpred tmp;
+         CVP     addr;
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX0);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX2);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX1);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX3);
+
+         /* Second iteration of loop unroll */
+         vX_0    = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+         vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
+
+         vSum1  = vX_0 + vX_N_2;
+         vSum2  = vX_N_4 + vX_3N_4;
+         vDiff1 = vX_0 - vX_N_2;
+         vDiff2 = vX_N_4 - vX_3N_4;
+
+         vTwX1 = c7x::strm_eng<1, CV>::get_adv();
+         vTwX2 = c7x::strm_eng<1, CV>::get_adv();
+         vTwX3 = c7x::strm_eng<1, CV>::get_adv();
+
+         vX0Temp = vSum1 + vSum2;
+         vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
+         vX2Temp = vSum1 - vSum2;
+         vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
+
+         vX0 = vX0Temp;
+         vX1 = __complex_multiply(vX1Temp, vTwX1);
+         vX2 = __complex_multiply(vX2Temp, vTwX2);
+         vX3 = __complex_multiply(vX3Temp, vTwX3);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX0);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX2);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX1);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, vX3);
+      }
+      __SA0_CLOSE();
+      __SE0_CLOSE();
+      __SE1_CLOSE();
+
+      numPointsPerDft >>= 2;
+      pWLocal += numPointsPerDft * 3;
+      seCnt1 >>= 2;
+      seCnt2 >>= 2;
+      seCnt3 <<= 2;
+   }
+
+   if (numPointsPerDft == 16) {
+      /* 16-point stage */
+      se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP2_PARAM_OFFSET));
+      __SE0_OPEN((void *) pSrc, se0_param);
+      __SE1_OPEN((void *) (pSrc + 8), se0_param);
+
+      sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP2_PARAM_OFFSET));
+      __SA0_OPEN(sa0_param);
+
+      vTwX1 = *((CVP) pWLocal);
+      vTwX2 = *((CVP) (pWLocal + 4));
+      vTwX3 = *((CVP) (pWLocal + 8));
+
+#if __C7X_HOSTEM__
+      vTwX1 = CV(vTwX1.lo(), vTwX1.lo());
+      vTwX2 = CV(vTwX2.lo(), vTwX2.lo());
+      vTwX3 = CV(vTwX3.lo(), vTwX3.lo());
+#else
+      vTwX1 = (CV) (vTwX1.lo(), vTwX1.lo());
+      vTwX2 = (CV) (vTwX2.lo(), vTwX2.lo());
+      vTwX3 = (CV) (vTwX3.lo(), vTwX3.lo());
+#endif
+
+      for (k = 0; k < numPoints * numChannels; k += 32) {
+         vX_0    = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_2  = c7x::strm_eng<1, CV>::get_adv();
+         vX_3N_4 = c7x::strm_eng<1, CV>::get_adv();
+
+         vSum1  = vX_0 + vX_N_2;
+         vSum2  = vX_N_4 + vX_3N_4;
+         vDiff1 = vX_0 - vX_N_2;
+         vDiff2 = vX_N_4 - vX_3N_4;
+
+         vX0Temp = vSum1 + vSum2;
+         vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
+         vX2Temp = vSum1 - vSum2;
+         vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
+
+         vX0 = vX0Temp;
+         vX1 = __complex_multiply(vX1Temp, vTwX1);
+         vX2 = __complex_multiply(vX2Temp, vTwX2);
+         vX3 = __complex_multiply(vX3Temp, vTwX3);
+
+#if __C7X_HOSTEM__
+         __vpred tmp = c7x::strm_agen<0, CV>::get_vpred();
+         CVP     addr;
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, CV(vX0.lo(), vX2.lo()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, CV(vX1.lo(), vX3.lo()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, CV(vX0.hi(), vX2.hi()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, CV(vX1.hi(), vX3.hi()));
+#else
+         __vpred tmp = c7x::strm_agen<0, CV>::get_vpred();
+         CVP     addr;
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, (CV) (vX0.lo(), vX2.lo()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, (CV) (vX1.lo(), vX3.lo()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, (CV) (vX0.hi(), vX2.hi()));
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred();
+         addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+         __vstore_pred(tmp, addr, (CV) (vX1.hi(), vX3.hi()));
+#endif
+      }
+      __SA0_CLOSE();
+      __SE0_CLOSE();
+      __SE1_CLOSE();
+   }
+   else {
+#if 0
+      /* 32-point stage */
+      se0_param = *(
+            (__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
+      __SE0_OPEN (pSrc, se0_param);
+
+      sa0_param = *(
+            (__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
+      __SA0_OPEN (sa0_param);
+
+      vTwX1 = *((CVP) pWLocal);
+      vTwX2 = *((CVP) (pWLocal + 8));
+      vTwX3 = *((CVP) (pWLocal + 16));
+
+      for (k = 0; k < numPoints * numChannels; k += 32) {
+         vX_0    = c7x::strm_eng<0, CV>::get_adv ();
+         vX_N_4  = c7x::strm_eng<0, CV>::get_adv ();
+         vX_N_2  = c7x::strm_eng<0, CV>::get_adv ();
+         vX_3N_4 = c7x::strm_eng<0, CV>::get_adv ();
+
+         vSum1  = vX_0 + vX_N_2;
+         vSum2  = vX_N_4 + vX_3N_4;
+         vDiff1 = vX_0 - vX_N_2;
+         vDiff2 = vX_N_4 - vX_3N_4;
+
+         vX0Temp = vSum1 + vSum2;
+         vX1Temp = vDiff1 - __vcrot90sp_vv (vDiff2);
+         vX2Temp = vSum1 - vSum2;
+         vX3Temp = vDiff1 + __vcrot90sp_vv (vDiff2);
+
+         vX0 = vX0Temp;
+         vX1 = __complex_multiply (vX1Temp, vTwX1);
+         vX2 = __complex_multiply (vX2Temp, vTwX2);
+         vX3 = __complex_multiply (vX3Temp, vTwX3);
+
+         __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
+         CVP     addr;
+         addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
+         __vstore_pred (tmp, addr, vX0);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+         addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
+         __vstore_pred (tmp, addr, vX2);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+         addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
+         __vstore_pred (tmp, addr, vX1);
+
+         tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+         addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
+         __vstore_pred (tmp, addr, vX3);
+      }
+      __SE0_CLOSE ();
+      __SA0_CLOSE ();
+#endif // if 0
+   }
+
+   /* numPointsPerDft >>= 2; */
+   /* pWLocal += numPointsPerDft * 3; */
+
+   if (numPointsPerDft == 4) {
+      /* 4-point stage with bit-reversal */
+
+      if (numPoints == 16) {
+#if 0
+// clang-format off
+#if __C7X_HOSTEM__
+         c7x::uchar_vec vXPermCtrl  = c7x::uchar_vec(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                       0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                       0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                                       0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+                                       0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+                                       0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+                                       0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+                                       0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
+#else
+         c7x::uchar_vec vXPermCtrl  = (c7x::uchar_vec)(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                       0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                       0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                                       0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+                                       0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+                                       0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+                                       0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+                                       0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
+#endif
+      // clang-format on
+
+         se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock +
+                                             SE_LOOP4_PARAM_OFFSET));
+         __SE0_OPEN ((void *) pSrc, se0_param);
+
+         sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock +
+                                             SA_LOOP4_PARAM_OFFSET));
+         __SA0_OPEN (sa0_param);
+
+         for (k = 0; k < numChannels << 4; k += 32) {
+            vX_0    = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_4  = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_2  = c7x::strm_eng<0, CV>::get_adv ();
+            vX_3N_4 = c7x::strm_eng<0, CV>::get_adv ();
+
+            vSum1  = vX_0 + vX_N_2;
+            vSum2  = vX_N_4 + vX_3N_4;
+            vDiff1 = vX_0 - vX_N_2;
+            vDiff2 = vX_N_4 - vX_3N_4;
+
+            vX0 = vSum1 + vSum2;
+            vX1 = vDiff1 - __vcrot90sp_vv (vDiff2);
+            vX2 = vSum1 - vSum2;
+            vX3 = vDiff1 + __vcrot90sp_vv (vDiff2);
+
+            vX01_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1),
+                                 c7x::as_uchar_vec (vX0)));
+            vX23_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3),
+                                 c7x::as_uchar_vec (vX2)));
+            vX01_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1),
+                                 c7x::as_uchar_vec (vX0)));
+            vX23_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3),
+                                 c7x::as_uchar_vec (vX2)));
+
+            __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
+            CVP     addr;
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_hi);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_hi);
+         }
+         __SE0_CLOSE ();
+         __SA0_CLOSE ();
+#endif // #if 0
+      }
+      else {
+         se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET));
+         __SE0_OPEN((void *) pSrc, se0_param);
+
+         numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
+         /* pY0 = &pYLocal[0x00000000u]; */
+         /* pY1 = &pYLocal[0x40000000u >> numLeadingZeros]; */
+         /* pY2 = &pYLocal[0x80000000u >> numLeadingZeros]; */
+         /* pY3 = &pYLocal[0xC0000000u >> numLeadingZeros]; */
+
+         pY0 = (cfloat *) (pDst + 0);
+         pY1 = (cfloat *) (pDst + (0x40000000u >> numLeadingZeros));
+         pY2 = (cfloat *) (pDst + (0x80000000u >> numLeadingZeros));
+         pY3 = (cfloat *) (pDst + (0xC0000000u >> numLeadingZeros));
+
+#ifdef CL7X_HE_CFLOAT_PTR_BUG
+         float *myPY0 = (float *) pY0;
+         float *myPY1 = (float *) pY1;
+         float *myPY2 = (float *) pY2;
+         float *myPY3 = (float *) pY3;
+#endif
+
+         for (l = 0; l < bitRevChannels; l++) {
+            for (k = 0; k < bitRevPoints >> 2; k += 4) {
+               offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
+
+               vX_0    = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
+               vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
+
+               vSum1  = vX_0 + vX_N_2;
+               vSum2  = vX_N_4 + vX_3N_4;
+               vDiff1 = vX_0 - vX_N_2;
+               vDiff2 = vX_N_4 - vX_3N_4;
+
+               vX0 = vSum1 + vSum2;
+               vX1 = vDiff1 - __vcrot270sp_vv(vDiff2);
+               vX2 = vSum1 - vSum2;
+               vX3 = vDiff1 + __vcrot270sp_vv(vDiff2);
+
+               /* __vstore_reverse_bit ((CVP) &pY0[offsetBitReverse],
+               */
+               /*                       vX0); */
+               /* __vstore_reverse_bit ((CVP) &pY1[offsetBitReverse],
+               */
+               /*                       vX1); */
+               /* __vstore_reverse_bit ((CVP) &pY2[offsetBitReverse],
+               */
+               /*                       vX2); */
+               /* __vstore_reverse_bit ((CVP) &pY3[offsetBitReverse],
+               */
+               /*                       vX3); */
+
+               __vstore_reverse_bit((VP) (pY0 + offsetBitReverse), c7x::reinterpret<V>(vX0));
+               __vstore_reverse_bit((VP) (pY1 + offsetBitReverse), c7x::reinterpret<V>(vX1));
+               __vstore_reverse_bit((VP) (pY2 + offsetBitReverse), c7x::reinterpret<V>(vX2));
+               __vstore_reverse_bit((VP) (pY3 + offsetBitReverse), c7x::reinterpret<V>(vX3));
+            }
+
+#ifdef CL7X_HE_CFLOAT_PTR_BUG
+            myPY0 += (bitRevPoints << 1);
+            myPY1 += (bitRevPoints << 1);
+            myPY2 += (bitRevPoints << 1);
+            myPY3 += (bitRevPoints << 1);
+
+            pY0 = (cfloat *) myPY0;
+            pY1 = (cfloat *) myPY1;
+            pY2 = (cfloat *) myPY2;
+            pY3 = (cfloat *) myPY3;
+
+#else
+            pY0 += bitRevPoints;
+            pY1 += bitRevPoints;
+            pY2 += bitRevPoints;
+            pY3 += bitRevPoints;
+#endif
+         }
+         __SE0_CLOSE();
+      }
+   }
+   else {
+      /* 4-point stage followed by 2-point stage with bit-reversal */
+
+#if __C7X_HOSTEM__
+      pWLocal += 1;
+      twTemp = *pWLocal;
+      vTwX1  = CV(twTemp, twTemp, twTemp, twTemp);
+      pWLocal += 2;
+      twTemp = *pWLocal;
+      vTwX2  = CV(twTemp, twTemp, twTemp, twTemp);
+      pWLocal += 2;
+      twTemp = *pWLocal;
+      vTwX3  = CV(twTemp, twTemp, twTemp, twTemp);
+#else
+      pWLocal += 1;
+      twTemp = *pWLocal;
+      vTwX1  = (CV) (twTemp, twTemp, twTemp, twTemp);
+      pWLocal += 2;
+      twTemp = *pWLocal;
+      vTwX2  = (CV) (twTemp, twTemp, twTemp, twTemp);
+      pWLocal += 2;
+      twTemp = *pWLocal;
+      vTwX3  = (CV) (twTemp, twTemp, twTemp, twTemp);
+
+#endif
+
+#if 0
+      if (numPoints == 32) {
+
+// clang-format off
+#if __C7X_HOSTEM__
+         c7x::uchar_vec vXPermCtrl  = c7x::uchar_vec(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                       0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                       0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                                       0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+                                       0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+                                       0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+                                       0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+                                       0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
+#else
+         c7x::uchar_vec vXPermCtrl  = (c7x::uchar_vec)(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                       0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                       0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                                       0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+                                       0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+                                       0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+                                       0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+                                       0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
+#endif
+      // clang-format on
+         CV vX01_2PtDft_1_lo, vX23_2PtDft_1_lo, vX01_2PtDft_2_lo,
+            vX23_2PtDft_2_lo;
+         CV vX01_2PtDft_1_hi, vX23_2PtDft_1_hi, vX01_2PtDft_2_hi,
+            vX23_2PtDft_2_hi;
+
+         se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock +
+                                             SE_LOOP6_PARAM_OFFSET));
+         __SE0_OPEN ((void *) pSrc, se0_param);
+
+         sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock +
+                                             SA_LOOP6_PARAM_OFFSET));
+         __SA0_OPEN (sa0_param);
+
+         for (k = 0; k < numChannels << 5; k += 64) {
+            vX_0      = c7x::strm_eng<0, CV>::get_adv ();
+            vX_0_1    = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_4    = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_4_1  = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_2    = c7x::strm_eng<0, CV>::get_adv ();
+            vX_N_2_1  = c7x::strm_eng<0, CV>::get_adv ();
+            vX_3N_4   = c7x::strm_eng<0, CV>::get_adv ();
+            vX_3N_4_1 = c7x::strm_eng<0, CV>::get_adv ();
+
+            vSum1  = vX_0 + vX_N_2;
+            vSum2  = vX_N_4 + vX_3N_4;
+            vDiff1 = vX_0 - vX_N_2;
+            vDiff2 = vX_N_4 - vX_3N_4;
+
+            vX0 = vSum1 + vSum2;
+            vX1 = vDiff1 - __vcrot90sp_vv (vDiff2);
+            vX2 = vSum1 - vSum2;
+            vX3 = vDiff1 + __vcrot90sp_vv (vDiff2);
+
+            vSum1_1  = vX_0_1 + vX_N_2_1;
+            vSum2_1  = vX_N_4_1 + vX_3N_4_1;
+            vDiff1_1 = vX_0_1 - vX_N_2_1;
+            vDiff2_1 = vX_N_4_1 - vX_3N_4_1;
+
+            vX0Temp = vSum1_1 + vSum2_1;
+            vX1Temp = vDiff1_1 - __vcrot90sp_vv (vDiff2_1);
+            vX2Temp = vSum1_1 - vSum2_1;
+            vX3Temp = vDiff1_1 + __vcrot90sp_vv (vDiff2_1);
+
+            vX0_1 = vX0Temp;
+            vX1_1 = __complex_multiply (vX1Temp, vTwX1);
+            vX2_1 = __complex_multiply (vX2Temp, vTwX2);
+            vX3_1 = __complex_multiply (vX3Temp, vTwX3);
+
+            vX0_2PtDft_1 = vX0 + vX0_1;
+            vX0_2PtDft_2 = vX0 - vX0_1;
+            vX1_2PtDft_1 = vX1 + vX1_1;
+            vX1_2PtDft_2 = vX1 - vX1_1;
+            vX2_2PtDft_1 = vX2 + vX2_1;
+            vX2_2PtDft_2 = vX2 - vX2_1;
+            vX3_2PtDft_1 = vX3 + vX3_1;
+            vX3_2PtDft_2 = vX3 - vX3_1;
+
+            /* Permute to obtain bit-reversal order */
+            vX01_2PtDft_1_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_1),
+                                 c7x::as_uchar_vec (vX0_2PtDft_1)));
+            vX23_2PtDft_1_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_1),
+                                 c7x::as_uchar_vec (vX2_2PtDft_1)));
+            vX01_2PtDft_2_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_2),
+                                 c7x::as_uchar_vec (vX0_2PtDft_2)));
+            vX23_2PtDft_2_lo = c7x::as_cfloat_vec (
+                  __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_2),
+                                 c7x::as_uchar_vec (vX2_2PtDft_2)));
+            vX01_2PtDft_1_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_1),
+                                 c7x::as_uchar_vec (vX0_2PtDft_1)));
+            vX23_2PtDft_1_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_1),
+                                 c7x::as_uchar_vec (vX2_2PtDft_1)));
+            vX01_2PtDft_2_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_2),
+                                 c7x::as_uchar_vec (vX0_2PtDft_2)));
+            vX23_2PtDft_2_hi = c7x::as_cfloat_vec (
+                  __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_2),
+                                 c7x::as_uchar_vec (vX2_2PtDft_2)));
+
+            __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
+            CVP     addr;
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_2PtDft_1_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_2PtDft_1_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_2PtDft_2_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_2PtDft_2_lo);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_2PtDft_1_hi);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_2PtDft_1_hi);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX01_2PtDft_2_hi);
+
+            tmp  = c7x::strm_agen<0, CV>::get_vpred ();
+            addr = c7x::strm_agen<0, CV>::get_adv (pDst);
+            __vstore_pred (tmp, addr, vX23_2PtDft_2_hi);
+         }
+         __SE0_CLOSE ();
+         __SA0_CLOSE ();
+
+      }
+#endif // if (numPoints == 32)
+            /* else */
+      {
+
+         se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP7_PARAM_OFFSET));
+         __SE0_OPEN((void *) pSrc, se0_param);
+
+         numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
+
+         /* pY0 = &pYLocal[0x00000000u]; */
+         /* pY1 = &pYLocal[0x80000000u >> numLeadingZeros]; */
+         /* pY2 = &pYLocal[0x20000000u >> numLeadingZeros]; */
+         /* pY3 = &pYLocal[0xA0000000u >> numLeadingZeros]; */
+         /* pY4 = &pYLocal[0x40000000u >> numLeadingZeros]; */
+         /* pY5 = &pYLocal[0xC0000000u >> numLeadingZeros]; */
+         /* pY6 = &pYLocal[0x60000000u >> numLeadingZeros]; */
+         /* pY7 = &pYLocal[0xE0000000u >> numLeadingZeros]; */
+
+         pY0 = (cfloat *) (pDst + (0x00000000u));
+         pY1 = (cfloat *) (pDst + (0x80000000u >> numLeadingZeros));
+         pY2 = (cfloat *) (pDst + (0x20000000u >> numLeadingZeros));
+         pY3 = (cfloat *) (pDst + (0xA0000000u >> numLeadingZeros));
+         pY4 = (cfloat *) (pDst + (0x40000000u >> numLeadingZeros));
+         pY5 = (cfloat *) (pDst + (0xC0000000u >> numLeadingZeros));
+         pY6 = (cfloat *) (pDst + (0x60000000u >> numLeadingZeros));
+         pY7 = (cfloat *) (pDst + (0xE0000000u >> numLeadingZeros));
+
+#ifdef CL7X_HE_CFLOAT_PTR_BUG
+         float *myPY0 = (float *) pY0;
+         float *myPY1 = (float *) pY1;
+         float *myPY2 = (float *) pY2;
+         float *myPY3 = (float *) pY3;
+         float *myPY4 = (float *) pY4;
+         float *myPY5 = (float *) pY5;
+         float *myPY6 = (float *) pY6;
+         float *myPY7 = (float *) pY7;
+#endif
+
+         for (l = 0; l < bitRevChannels; l++) {
+            for (k = 0; k < bitRevPoints >> 2; k += 8) {
+               offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
+
+               vX_0      = c7x::strm_eng<0, CV>::get_adv();
+               vX_0_1    = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_4    = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_4_1  = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_2    = c7x::strm_eng<0, CV>::get_adv();
+               vX_N_2_1  = c7x::strm_eng<0, CV>::get_adv();
+               vX_3N_4   = c7x::strm_eng<0, CV>::get_adv();
+               vX_3N_4_1 = c7x::strm_eng<0, CV>::get_adv();
+
+               vSum1  = vX_0 + vX_N_2;
+               vSum2  = vX_N_4 + vX_3N_4;
+               vDiff1 = vX_0 - vX_N_2;
+               vDiff2 = vX_N_4 - vX_3N_4;
+
+               vX0 = vSum1 + vSum2;
+               vX1 = vDiff1 - __vcrot270sp_vv(vDiff2);
+               vX2 = vSum1 - vSum2;
+               vX3 = vDiff1 + __vcrot270sp_vv(vDiff2);
+
+               vSum1_1  = vX_0_1 + vX_N_2_1;
+               vSum2_1  = vX_N_4_1 + vX_3N_4_1;
+               vDiff1_1 = vX_0_1 - vX_N_2_1;
+               vDiff2_1 = vX_N_4_1 - vX_3N_4_1;
+
+               vX0Temp = vSum1_1 + vSum2_1;
+               vX1Temp = vDiff1_1 - __vcrot270sp_vv(vDiff2_1);
+               vX2Temp = vSum1_1 - vSum2_1;
+               vX3Temp = vDiff1_1 + __vcrot270sp_vv(vDiff2_1);
+
+               vX0_1 = vX0Temp;
+               vX1_1 = __complex_conjugate_multiply(vTwX1, vX1Temp);
+               vX2_1 = __complex_conjugate_multiply(vTwX2, vX2Temp);
+               vX3_1 = __complex_conjugate_multiply(vTwX3, vX3Temp);
+
+               vX0_2PtDft_1 = vX0 + vX0_1;
+               vX0_2PtDft_2 = vX0 - vX0_1;
+               vX1_2PtDft_1 = vX1 + vX1_1;
+               vX1_2PtDft_2 = vX1 - vX1_1;
+               vX2_2PtDft_1 = vX2 + vX2_1;
+               vX2_2PtDft_2 = vX2 - vX2_1;
+               vX3_2PtDft_1 = vX3 + vX3_1;
+               vX3_2PtDft_2 = vX3 - vX3_1;
+
+               __vstore_reverse_bit((VP) (pY0 + offsetBitReverse), c7x::reinterpret<V>(vX0_2PtDft_1));
+               __vstore_reverse_bit((VP) (pY1 + offsetBitReverse), c7x::reinterpret<V>(vX0_2PtDft_2));
+               __vstore_reverse_bit((VP) (pY2 + offsetBitReverse), c7x::reinterpret<V>(vX1_2PtDft_1));
+               __vstore_reverse_bit((VP) (pY3 + offsetBitReverse), c7x::reinterpret<V>(vX1_2PtDft_2));
+               __vstore_reverse_bit((VP) (pY4 + offsetBitReverse), c7x::reinterpret<V>(vX2_2PtDft_1));
+               __vstore_reverse_bit((VP) (pY5 + offsetBitReverse), c7x::reinterpret<V>(vX2_2PtDft_2));
+               __vstore_reverse_bit((VP) (pY6 + offsetBitReverse), c7x::reinterpret<V>(vX3_2PtDft_1));
+               __vstore_reverse_bit((VP) (pY7 + offsetBitReverse), c7x::reinterpret<V>(vX3_2PtDft_2));
+            }
+
+#ifdef CL7X_HE_CFLOAT_PTR_BUG
+            myPY0 += (bitRevPoints << 1);
+            myPY1 += (bitRevPoints << 1);
+            myPY2 += (bitRevPoints << 1);
+            myPY3 += (bitRevPoints << 1);
+            myPY4 += (bitRevPoints << 1);
+            myPY5 += (bitRevPoints << 1);
+            myPY6 += (bitRevPoints << 1);
+            myPY7 += (bitRevPoints << 1);
+
+            pY0 = (cfloat *) myPY0;
+            pY1 = (cfloat *) myPY1;
+            pY2 = (cfloat *) myPY2;
+            pY3 = (cfloat *) myPY3;
+            pY4 = (cfloat *) myPY4;
+            pY5 = (cfloat *) myPY5;
+            pY6 = (cfloat *) myPY6;
+            pY7 = (cfloat *) myPY7;
+
+#else
+            pY0 += bitRevPoints;
+            pY1 += bitRevPoints;
+            pY2 += bitRevPoints;
+            pY3 += bitRevPoints;
+            pY4 += bitRevPoints;
+            pY5 += bitRevPoints;
+            pY6 += bitRevPoints;
+            pY7 += bitRevPoints;
+#endif
+         }
+         __SE0_CLOSE();
+      }
+   }
+
+   return (status);
+}
+
+FFTLIB_STATUS FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec16_ci(FFTLIB_kernelHandle handle,
+                                                              FFTLIB_F32         *pX,
+                                                              FFTLIB_F32         *pW,
+                                                              FFTLIB_F32         *pY)
+{
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock         = pKerPrivArgs->bufPblock;
+   uint32_t numPoints      = pKerPrivArgs->numPoints;
+   uint32_t numChannels    = pKerPrivArgs->numChannels;
+   uint32_t bitRevChannels = pKerPrivArgs->numBitRevGrps;
+   uint32_t bitRevPoints   = pKerPrivArgs->bitRevPoints;
+   cfloat  *pSrc           = (cfloat *) pX;
+   cfloat  *pDst           = (cfloat *) pY;
+   cfloat  *pWLocal        = (cfloat *) pW;
+
+   typedef typename c7x::cfloat_vec CV;
+   typedef CV                      *CVP;
+
+   typedef typename c7x::float_vec V;
+   typedef V                      *VP;
+
+   const uint32_t   numPointsPerDft = 16U;
+   uint32_t         k;
+   uint32_t         numLeadingZeros;
+   uint32_t         offsetBitReverse;
+   uint32_t         seCnt1, seCnt2, seCnt3;
+   __SE_TEMPLATE_v1 se0_param;
+   __SE_TEMPLATE_v1 se1_param;
+   __SA_TEMPLATE_v1 sa0_param;
+   cfloat *restrict pY0;
+   cfloat *restrict pY1;
+   cfloat *restrict pY2;
+   cfloat *restrict pY3;
+   CV     vX_0, vX_N_4, vX_N_2, vX_3N_4;
+   CV     vSum1, vSum2, vDiff1, vDiff2;
+   CV     vTwX1, vTwX2, vTwX3;
+   CV     vX0Temp, vX1Temp, vX2Temp, vX3Temp;
+   CV     vX0, vX1, vX2, vX3;
+
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
+   se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET));
+   sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
+
+   seCnt1    = numPointsPerDft >> 2;
+   seCnt2    = numPointsPerDft >> 4;
+   seCnt3    = (numPoints / numPointsPerDft) *  numChannels;
+
+   se1_param.DIM1  = seCnt1;
+   se1_param.ICNT2 = seCnt2;
+   se1_param.ICNT3 = seCnt3;
+   
+   __SE0_OPEN((void *) pSrc, se0_param);
+   __SE1_OPEN((void *) pWLocal, se1_param);
+   __SA0_OPEN(sa0_param);
+
+   /* 16 + trip_cnt * 6 */
+   for (k = 0; k < numPoints * numChannels; k += 16) {
+      vX_0    = c7x::strm_eng<0, CV>::get_adv();
+      vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+      vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
+      vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
+
+      vSum1  = vX_0 + vX_N_2;
+      vSum2  = vX_N_4 + vX_3N_4;
+      vDiff1 = vX_0 - vX_N_2;
+      vDiff2 = vX_N_4 - vX_3N_4;
+
+      vTwX1 = c7x::strm_eng<1, CV>::get_adv();
+      vTwX2 = c7x::strm_eng<1, CV>::get_adv();
+      vTwX3 = c7x::strm_eng<1, CV>::get_adv();
+
+      vX0Temp = vSum1 + vSum2;
+      vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
+      vX2Temp = vSum1 - vSum2;
+      vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
+
+      vX0 = vX0Temp;
+      vX1 = __complex_multiply(vX1Temp, vTwX1);
+      vX2 = __complex_multiply(vX2Temp, vTwX2);
+      vX3 = __complex_multiply(vX3Temp, vTwX3);
+
+      __vpred tmp;
+      CVP     addr;
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+      __vstore_pred(tmp, addr, vX0);
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+      __vstore_pred(tmp, addr, vX2);
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+      __vstore_pred(tmp, addr, vX1);
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+      __vstore_pred(tmp, addr, vX3);
+   }
+
+   __SA0_CLOSE();
+   __SE0_CLOSE();
+   __SE1_CLOSE();
+
+   numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET));
+
+   __SE0_OPEN((void *) (pSrc), se0_param);
+
+   for (uint32_t grp = 0U; grp < bitRevChannels; grp++) 
+   {
+      uint32_t grpOffset = grp * bitRevPoints;
+
+      pY0 = (cfloat *) (pDst + grpOffset);
+      pY1 = (cfloat *) (pDst + grpOffset + (0x40000000u >> numLeadingZeros));
+      pY2 = (cfloat *) (pDst + grpOffset + (0x80000000u >> numLeadingZeros));
+      pY3 = (cfloat *) (pDst + grpOffset + (0xC0000000u >> numLeadingZeros));
+
+      /* 10 + trip_cnt * 5 */
+      for (k = 0; k < (int32_t) (bitRevPoints >> 2); k += 4)
+      {
+         offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
+
+         vX_0    = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
+         vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
+         vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
+
+         vSum1  = vX_0 + vX_N_2;
+         vSum2  = vX_N_4 + vX_3N_4;
+         vDiff1 = vX_0 - vX_N_2;
+         vDiff2 = vX_N_4 - vX_3N_4;
+
+         vX0 = vSum1 + vSum2;
+         vX1 = vDiff1 - __vcrot270sp_vv(vDiff2);
+         vX2 = vSum1 - vSum2;
+         vX3 = vDiff1 + __vcrot270sp_vv(vDiff2);
+
+         __vstore_reverse_bit((VP) (pY0 + offsetBitReverse), c7x::reinterpret<V>(vX0));
+         __vstore_reverse_bit((VP) (pY1 + offsetBitReverse), c7x::reinterpret<V>(vX1));
+         __vstore_reverse_bit((VP) (pY2 + offsetBitReverse), c7x::reinterpret<V>(vX2));
+         __vstore_reverse_bit((VP) (pY3 + offsetBitReverse), c7x::reinterpret<V>(vX3));
+      }
+   }
+   __SE0_CLOSE();
+
+   return FFTLIB_SUCCESS;
+}
+
+FFTLIB_STATUS FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec8_ci(FFTLIB_kernelHandle handle,
+                                                             FFTLIB_F32         *pX,
+                                                             FFTLIB_F32         *pW,
+                                                             FFTLIB_F32         *pY)
+{
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerPrivArgs->numPoints;
+   uint32_t numChannels = pKerPrivArgs->numChannels;
+   cfloat  *pSrc        = (cfloat *) pX;
+   cfloat  *pDst        = (cfloat *) pY;
+
+   typedef typename c7x::cfloat_vec CV;
+   typedef CV                      *CVP;
+
+   uint32_t         k;
+   __SE_TEMPLATE_v1 se0_param;
+   __SA_TEMPLATE_v1 sa0_param;
+
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
+   sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
+
+   CV vec0, vec1, sum0, diff0, dj, lo, hi, p, m, vEven, vOdd;
+
+
+   CV twid = CV(1,0, 0.7071,-0.7071, 0,-1, -0.7071,-0.7071);
+
+   __SE0_OPEN((void *) pSrc, se0_param);
+   __SA0_OPEN(sa0_param);
+
+   /* 33 + trip_cnt * 9 */
+   for(k=0; k < (numPoints * numChannels); k+=16)
+   {
+      /* unroll 1 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+      vec1    = c7x::strm_eng<0, CV>::get_adv();
+
+      sum0  = vec0 + vec1;
+      diff0 = vec0 - vec1;
+      dj    = __crot270(diff0);
+
+      lo = c7x::reinterpret<CV>(__permute_low_low(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(diff0),c7x::reinterpret<c7x::uchar_vec>(sum0)));
+      hi = c7x::reinterpret<CV>(__permute_high_high(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(dj),c7x::reinterpret<c7x::uchar_vec>(sum0)));
+
+      p = lo + hi;
+      m = lo - hi;
+
+      vEven = c7x::reinterpret<CV>(__permute_even_even_long(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
+      vOdd  = c7x::reinterpret<CV>(__permute_odd_odd_long(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
+
+      vOdd = vOdd * twid;
+
+      __vpred tmp;
+      CVP     addr;
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      __vstore_pred(tmp,addr, vEven + vOdd);
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      __vstore_pred(tmp,addr, vEven - vOdd);
+
+      /* unroll 2 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+      vec1    = c7x::strm_eng<0, CV>::get_adv();
+
+      sum0  = vec0 + vec1;
+      diff0 = vec0 - vec1;
+      dj    = __crot270(diff0);
+
+      lo = c7x::reinterpret<CV>(__permute_low_low(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(diff0),c7x::reinterpret<c7x::uchar_vec>(sum0)));
+      hi = c7x::reinterpret<CV>(__permute_high_high(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(dj),c7x::reinterpret<c7x::uchar_vec>(sum0)));
+
+      p = lo + hi;
+      m = lo - hi;
+
+      vEven = c7x::reinterpret<CV>(__permute_even_even_long(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
+      vOdd  = c7x::reinterpret<CV>(__permute_odd_odd_long(FFTLIB_permCtrlIdentity, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
+
+      vOdd = vOdd * twid;
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      __vstore_pred(tmp,addr, vEven + vOdd);
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      __vstore_pred(tmp,addr, vEven - vOdd);
+   }
+   __SE0_CLOSE();
+   __SA0_CLOSE();
+
+   return FFTLIB_SUCCESS;
+}
+
+FFTLIB_STATUS FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec4_ci(FFTLIB_kernelHandle handle,
+                                                             FFTLIB_F32         *pX,
+                                                             FFTLIB_F32         *pW,
+                                                             FFTLIB_F32         *pY)
+{
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerPrivArgs->numPoints;
+   uint32_t numChannels = pKerPrivArgs->numChannels;
+   cfloat  *pSrc        = (cfloat *) pX;
+   cfloat  *pDst        = (cfloat *) pY;
+
+   typedef typename c7x::cfloat_vec CV;
+   typedef CV                      *CVP;
+
+   uint32_t         k;
+   __SE_TEMPLATE_v1 se0_param;
+   __SA_TEMPLATE_v1 sa0_param;
+
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
+   sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
+
+   CV vec0, rVec0, sVec0, sum0, rsum0, sSum0, out;
+
+
+   CV cw = CV(1,0, 1,0, 1,0, 0,-1);
+
+   __SE0_OPEN((void *) pSrc, se0_param);
+   __SA0_OPEN(sa0_param);
+
+   /* 24 + trip_cnt * 9 */
+   for(k=0; k < (numPoints * numChannels); k+=16)
+   {
+      /* unroll 1 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+
+      rVec0 = c7x::reinterpret<CV>(__permute_cntrl(FFTLIB_permCtrlSwapHalves,c7x::reinterpret<c7x::uchar_vec>(vec0)));
+
+      sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * FFTLIB_signHalves);
+
+      sum0 = rVec0 + sVec0;
+
+      sSum0 = sum0 * cw;
+      rsum0 = __swap(sSum0);
+
+      out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * FFTLIB_signPairs) + rsum0;
+
+      __vpred tmp;
+      CVP     addr;
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      
+      __vstore_pred_reverse_bit(tmp,addr, out);
+
+      /* unroll 2 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+
+      rVec0 = c7x::reinterpret<CV>(__permute_cntrl(FFTLIB_permCtrlSwapHalves,c7x::reinterpret<c7x::uchar_vec>(vec0)));
+      sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * FFTLIB_signHalves);
+
+      sum0 = rVec0 + sVec0;
+
+      sSum0 = sum0 * cw;
+      rsum0 = __swap(sSum0);
+
+      out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * FFTLIB_signPairs) + rsum0;
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      
+      __vstore_pred_reverse_bit(tmp,addr, out);
+
+      /* unroll 3 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+
+      rVec0 = c7x::reinterpret<CV>(__permute_cntrl(FFTLIB_permCtrlSwapHalves,c7x::reinterpret<c7x::uchar_vec>(vec0)));
+      sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * FFTLIB_signHalves);
+
+      sum0 = rVec0 + sVec0;
+
+      sSum0 = sum0 * cw;
+      rsum0 = __swap(sSum0);
+
+      out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * FFTLIB_signPairs) + rsum0;
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      
+      __vstore_pred_reverse_bit(tmp,addr, out);
+
+      /* unroll 4 */
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+
+      rVec0 = c7x::reinterpret<CV>(__permute_cntrl(FFTLIB_permCtrlSwapHalves,c7x::reinterpret<c7x::uchar_vec>(vec0)));
+      sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * FFTLIB_signHalves);
+
+      sum0 = rVec0 + sVec0;
+
+      sSum0 = sum0 * cw;
+      rsum0 = __swap(sSum0);
+
+      out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * FFTLIB_signPairs) + rsum0;
+
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      
+      __vstore_pred_reverse_bit(tmp,addr, out);
+   }
+   __SE0_CLOSE();
+   __SA0_CLOSE();
+
+   return FFTLIB_SUCCESS;
+}
+
+FFTLIB_STATUS FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec2_ci(FFTLIB_kernelHandle handle,
+                                                             FFTLIB_F32         *pX,
+                                                             FFTLIB_F32         *pW,
+                                                             FFTLIB_F32         *pY)
+{
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerPrivArgs->numPoints;
+   uint32_t numChannels = pKerPrivArgs->numChannels;
+   cfloat  *pSrc        = (cfloat *) pX;
+   cfloat  *pDst        = (cfloat *) pY;
+
+   typedef typename c7x::cfloat_vec CV;
+   typedef CV                      *CVP;
+
+   uint32_t         k;
+   __SE_TEMPLATE_v1 se0_param;
+   __SA_TEMPLATE_v1 sa0_param;
+
+   se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
+   sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
+
+   CV vec0, rVec0, sVec0, out;
+
+   __SE0_OPEN((void *) pSrc, se0_param);
+   __SA0_OPEN(sa0_param);
+
+   /* 7 + trip_cnt * 1 */
+   for(k=0; k < (numPoints * numChannels); k+=4)
+   {
+      vec0    = c7x::strm_eng<0, CV>::get_adv();
+
+      rVec0 = __swap(vec0);
+      sVec0 = c7x::reinterpret<CV>(c7x::reinterpret<c7x::float_vec>(vec0) * FFTLIB_signPairs);
+   
+      out = rVec0 + sVec0;
+
+      __vpred tmp;
+      CVP     addr;
+      tmp  = c7x::strm_agen<0, CV>::get_vpred();
+      addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+      __vstore_pred(tmp,addr, out);
+   }
+   __SE0_CLOSE();
+   __SA0_CLOSE();
+
+   return FFTLIB_SUCCESS;
+}
+
+FFTLIB_STATUS
+FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixNonPowOf2_exec_ci(FFTLIB_kernelHandle handle,
+                                                             FFTLIB_F32         *pX,
+                                                             FFTLIB_F32         *pW,
+                                                             FFTLIB_F32         *pY)
+{
+   uint32_t      k;
+   FFTLIB_STATUS status = FFTLIB_SUCCESS;
+   uint32_t      numPointsPerDft;
+   uint32_t      seCnt1, seCnt2, seCnt3;
+
+   __SE_TEMPLATE_v1 se0_param;
+   __SE_TEMPLATE_v1 se1_param;
+   __SA_TEMPLATE_v1 sa0_param;
+   __SA_TEMPLATE_v1 sa1_param;
+   __SA_TEMPLATE_v1 sa2_param;
+
+   cfloat *pSrc;
+   cfloat *pDst;
+
+   // unused variable #if 0 section in file
+   /* cfloat *restrict pYLocal; */
+
+   cfloat *restrict pWLocal;
+
+   typedef typename c7x::cfloat_vec CV;
+   typedef CV                      *CVP;
+
+   typedef typename c7x::float_vec V;
+   typedef V                      *VP;
 
    uint32_t numRadix5Stages = 0;
    uint32_t numRadix3Stages = 0;
    uint32_t numRadix4Stages = 0;
    uint32_t numRadix2Stages = 0;
-   cfloat   twTemp;
 
-#ifdef FFTLIB_CHECK_PARAMS
-   /* status = FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_checkParams ( */
-   /*     pX, bufParamsX, pW, bufParamsW, pY, bufParamsY, numPoints,
-   * numChannels, */
-   /*     pBlock); */
-   if (status == FFTLIB_SUCCESS)
-#endif
+   FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *pKerPrivArgs =
+       (FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_PrivArgs *) handle;
+   uint8_t *pBlock      = pKerPrivArgs->bufPblock;
+   uint32_t numPoints   = pKerPrivArgs->numPoints;
+   uint32_t numChannels = pKerPrivArgs->numChannels;
+
    {
       numPointsPerDft = numPoints;
       seCnt3          = 1;
       pWLocal         = (cfloat *) pW;
 
-      uint32_t *pStageInfo = (uint32_t *) ((uint8_t *) pBlock + STAGE_INFO_OFFSET);
-      numRadix5Stages      = pStageInfo[0];
-      numRadix3Stages      = pStageInfo[1];
-      numRadix4Stages      = pStageInfo[2];
-      numRadix2Stages      = pStageInfo[3];
-      uint32_t pureRadix5  = pStageInfo[6];
-      uint32_t pureRadix3  = pStageInfo[7];
+      numRadix5Stages     = pKerPrivArgs->numRadix5Stages;
+      numRadix3Stages     = pKerPrivArgs->numRadix3Stages;
+      numRadix4Stages     = pKerPrivArgs->numRadix4Stages;
+      numRadix2Stages     = pKerPrivArgs->numRadix2Stages;
+      uint32_t pureRadix5 = pKerPrivArgs->pureRadix5;
+      uint32_t pureRadix3 = pKerPrivArgs->pureRadix3;
 
-      uint32_t r5IterCnt  = pStageInfo[STAGE_R5_ITER_CNT];
-      uint32_t r5DimCnt   = pStageInfo[STAGE_R5_DIM_CNT];
-      uint32_t r5Dim0     = pStageInfo[STAGE_R5_DIM0];
-      uint32_t r5TailIcnt = pStageInfo[STAGE_R5_TAIL_ICNT];
-      uint32_t r5TailDim  = pStageInfo[STAGE_R5_TAIL_DIM];
-      uint32_t r3IterCnt  = pStageInfo[STAGE_R3_ITER_CNT];
-      uint32_t r3DimCnt   = pStageInfo[STAGE_R3_DIM_CNT];
-      uint32_t r3Dim0     = pStageInfo[STAGE_R3_DIM0];
-      uint32_t r3TailIcnt = pStageInfo[STAGE_R3_TAIL_ICNT];
-      uint32_t r3TailDim  = pStageInfo[STAGE_R3_TAIL_DIM];
-      uint32_t idx;
+      uint32_t r5Sa2IterCnt = pKerPrivArgs->r5Sa2IterCnt;
+      uint32_t r3Sa1IterCnt = pKerPrivArgs->r3Sa1IterCnt;
 
       /* Execute Radix-5 stages */
       if (numRadix5Stages > 0) {
          CV vecIn0, vecIn1, vecIn2, vecIn3, vecIn4;
          CV vecSum0, vecSum1, vecSum2, vecSum3, vecSum4;
          CV vectw1, vectw2, vectw3, vectw4;
-         CV vecDfttw1, vecDfttw2, vecDfttw3, vecDfttw4;
+         CV vecSum14, vecDiff14, vecSum23, vecDiff23, vecEven14, vecEven23, vecOdd14, vecOdd23;
 
-         __cfloat dfttw1, dfttw2, dfttw3, dfttw4;
+         V vecDfttw1 = (V) DFTTW1;
+         V vecDfttw2 = (V) DFTTW2;
+         V vecDfttw3 = (V) DFTTW3;
+         V vecDfttw4 = (V) DFTTW4;
 
          se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_PARAM_OFFSET));
          se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_TWID_PARAM_OFFSET));
@@ -882,23 +2171,6 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
          seCnt1  = numPointsPerDft / 5;
          seCnt2  = (seCnt1 + 3) / 4;
 
-         dfttw1.r() = 0.30901699437494745;
-         dfttw1.i() = -0.95105651629515353;
-
-         dfttw2.r() = -0.80901699437494734;
-         dfttw2.i() = -0.58778525229247325;
-
-         dfttw3.r() = -0.80901699437494734;
-         dfttw3.i() = 0.58778525229247325;
-
-         dfttw4.r() = 0.30901699437494745;
-         dfttw4.i() = 0.95105651629515353;
-
-         vecDfttw1 = __duplicate(dfttw1);
-         vecDfttw2 = __duplicate(dfttw2);
-         vecDfttw3 = __duplicate(dfttw3);
-         vecDfttw4 = __duplicate(dfttw4);
-
          /* Execute numRadix5Stages - 1 */
          for (uint32_t r5 = 0; r5 < numRadix5Stages - 1; r5++) {
             se0_param.DIM1          = seCnt1;
@@ -906,16 +2178,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             se0_param.ICNT3         = seCnt3;
             se0_param.DIM3          = numPointsPerDft;
             se0_param.DECDIM1_WIDTH = seCnt1;
-            se0_param.DECDIM1       = __SE_DECDIM_DIM2;
 
             __SE0_OPEN(pSrc, se0_param);
 
             se1_param.DIM1          = seCnt1;
             se1_param.ICNT2         = seCnt2;
             se1_param.ICNT3         = seCnt3 * numChannels;
-            se1_param.DIM3          = 0;
             se1_param.DECDIM1_WIDTH = seCnt1;
-            se1_param.DECDIM1       = __SE_DECDIM_DIM2;
             __SE1_OPEN(pWLocal, se1_param);
 
             sa0_param.DIM1          = seCnt1;
@@ -923,11 +2192,10 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             sa0_param.ICNT3         = seCnt3;
             sa0_param.DIM3          = numPointsPerDft;
             sa0_param.DECDIM1_WIDTH = seCnt1;
-            sa0_param.DECDIM1       = __SA_DECDIM_DIM2;
             __SA0_OPEN(sa0_param);
 
             uint32_t loopCnt = seCnt2 * seCnt3 * numChannels;
-            /* 24 + trip_cnt * 20 */
+            /* 24 + trip_cnt * 10 */
             for (k = 0; k < loopCnt; k++) {
                vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                vecIn1 = c7x::strm_eng<0, CV>::get_adv();
@@ -940,11 +2208,22 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw3 = c7x::strm_eng<1, CV>::get_adv();
                vectw4 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2 + vecIn3 + vecIn4;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2 + vecIn3 * vecDfttw3 + vecIn4 * vecDfttw4;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw4 + vecIn3 * vecDfttw1 + vecIn4 * vecDfttw3;
-               vecSum3 = vecIn0 + vecIn1 * vecDfttw3 + vecIn2 * vecDfttw1 + vecIn3 * vecDfttw4 + vecIn4 * vecDfttw2;
-               vecSum4 = vecIn0 + vecIn1 * vecDfttw4 + vecIn2 * vecDfttw3 + vecIn3 * vecDfttw2 + vecIn4 * vecDfttw1;
+               vecSum14  = vecIn1 + vecIn4;
+               vecDiff14 = vecIn1 - vecIn4;
+               vecSum23  = vecIn2 + vecIn3;
+               vecDiff23 = vecIn2 - vecIn3;
+
+               vecSum0 = vecIn0 + vecSum14 + vecSum23;
+
+               vecEven14 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw1 + c7x::reinterpret<V>(vecSum23) * vecDfttw2);
+               vecEven23 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw2 + c7x::reinterpret<V>(vecSum23) * vecDfttw1);
+               vecOdd14  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw3 + c7x::reinterpret<V>(vecDiff23) * vecDfttw4));
+               vecOdd23  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw4 - c7x::reinterpret<V>(vecDiff23) * vecDfttw3));
+
+               vecSum1 = vecEven14 - vecOdd14;
+               vecSum2 = vecEven23 - vecOdd23;
+               vecSum3 = vecEven23 + vecOdd23;
+               vecSum4 = vecEven14 + vecOdd14;
 
                __vpred tmp;
                CVP     addr;
@@ -986,16 +2265,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             se0_param.ICNT3         = seCnt3;
             se0_param.DIM3          = numPointsPerDft;
             se0_param.DECDIM1_WIDTH = seCnt1;
-            se0_param.DECDIM1       = __SE_DECDIM_DIM2;
 
             __SE0_OPEN(pSrc, se0_param);
 
             se1_param.DIM1          = seCnt1;
             se1_param.ICNT2         = seCnt2;
             se1_param.ICNT3         = seCnt3 * numChannels;
-            se1_param.DIM3          = 0;
             se1_param.DECDIM1_WIDTH = seCnt1;
-            se1_param.DECDIM1       = __SE_DECDIM_DIM2;
             __SE1_OPEN(pWLocal, se1_param);
 
             sa0_param.DIM1          = seCnt1;
@@ -1003,11 +2279,10 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             sa0_param.ICNT3         = seCnt3;
             sa0_param.DIM3          = numPointsPerDft;
             sa0_param.DECDIM1_WIDTH = seCnt1;
-            sa0_param.DECDIM1       = __SA_DECDIM_DIM2;
             __SA0_OPEN(sa0_param);
 
             uint32_t loopCnt = seCnt2 * seCnt3 * numChannels;
-            /* 24 + trip_cnt * 20 */
+            /* 24 + trip_cnt * 10 */
             for (k = 0; k < loopCnt; k++) {
                vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                vecIn1 = c7x::strm_eng<0, CV>::get_adv();
@@ -1020,11 +2295,22 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw3 = c7x::strm_eng<1, CV>::get_adv();
                vectw4 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2 + vecIn3 + vecIn4;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2 + vecIn3 * vecDfttw3 + vecIn4 * vecDfttw4;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw4 + vecIn3 * vecDfttw1 + vecIn4 * vecDfttw3;
-               vecSum3 = vecIn0 + vecIn1 * vecDfttw3 + vecIn2 * vecDfttw1 + vecIn3 * vecDfttw4 + vecIn4 * vecDfttw2;
-               vecSum4 = vecIn0 + vecIn1 * vecDfttw4 + vecIn2 * vecDfttw3 + vecIn3 * vecDfttw2 + vecIn4 * vecDfttw1;
+               vecSum14  = vecIn1 + vecIn4;
+               vecDiff14 = vecIn1 - vecIn4;
+               vecSum23  = vecIn2 + vecIn3;
+               vecDiff23 = vecIn2 - vecIn3;
+
+               vecSum0 = vecIn0 + vecSum14 + vecSum23;
+
+               vecEven14 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw1 + c7x::reinterpret<V>(vecSum23) * vecDfttw2);
+               vecEven23 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw2 + c7x::reinterpret<V>(vecSum23) * vecDfttw1);
+               vecOdd14  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw3 + c7x::reinterpret<V>(vecDiff23) * vecDfttw4));
+               vecOdd23  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw4 - c7x::reinterpret<V>(vecDiff23) * vecDfttw3));
+
+               vecSum1 = vecEven14 - vecOdd14;
+               vecSum2 = vecEven23 - vecOdd23;
+               vecSum3 = vecEven23 + vecOdd23;
+               vecSum4 = vecEven14 + vecOdd14;
 
                __vpred tmp;
                CVP     addr;
@@ -1065,27 +2351,18 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE1_RADIX5_REORDER_PARAM_OFFSET));
                sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET));
                sa1_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX5_REORDER_PARAM_OFFSET));
+               sa2_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA2_RADIX5_REORDER_PARAM_OFFSET));
 
-               cfloat *pDst1 = pDst + 4;
-
-               cfloat in0, in1, in2, in3, in4;
-               cfloat sum0, sum1, sum2, sum3, sum4;
-
-               uint32_t loopCnt = ((numPoints / 25) * numChannels) / r5IterCnt;
+               uint32_t loopCnt = ((numPoints / 25) * numChannels) / r5Sa2IterCnt;
 
                __SE0_OPEN(pSrc, se0_param);
-               for (uint32_t iter = 0; iter < r5IterCnt; iter++) {
-                  uint32_t offset = 0U, rem = iter, dim = r5Dim0;
-                  for (idx = 0U; idx < r5DimCnt; idx++) {
-                     offset += (rem % 5U) * dim;
-                     rem /= 5U;
-                     dim /= 5U;
-                  }
-                  offset += (r5TailIcnt != 0U) ? ((rem % r5TailIcnt) * r5TailDim) : 0U;
-                  cfloat *pDstLocal = pDst + offset;
+               __SA2_OPEN(sa2_param);
+
+               for (uint32_t iterSa2 = 0; iterSa2 < r5Sa2IterCnt; iterSa2++) {
+                  cfloat *pDstLocal = c7x::strm_agen<2, cfloat>::get_adv(pDst);
                   __SA0_OPEN(sa0_param);
 
-                  /* 15 + trip_cnt * 16 */
+                  /* 22 + trip_cnt * 7 */
                   for (k = 0; k < loopCnt; k++) {
                      vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                      vecIn1 = c7x::strm_eng<0, CV>::get_adv();
@@ -1093,11 +2370,22 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                      vecIn3 = c7x::strm_eng<0, CV>::get_adv();
                      vecIn4 = c7x::strm_eng<0, CV>::get_adv();
 
-                     vecSum0 = vecIn0 + vecIn1 + vecIn2 + vecIn3 + vecIn4;
-                     vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2 + vecIn3 * vecDfttw3 + vecIn4 * vecDfttw4;
-                     vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw4 + vecIn3 * vecDfttw1 + vecIn4 * vecDfttw3;
-                     vecSum3 = vecIn0 + vecIn1 * vecDfttw3 + vecIn2 * vecDfttw1 + vecIn3 * vecDfttw4 + vecIn4 * vecDfttw2;
-                     vecSum4 = vecIn0 + vecIn1 * vecDfttw4 + vecIn2 * vecDfttw3 + vecIn3 * vecDfttw2 + vecIn4 * vecDfttw1;
+                     vecSum14  = vecIn1 + vecIn4;
+                     vecDiff14 = vecIn1 - vecIn4;
+                     vecSum23  = vecIn2 + vecIn3;
+                     vecDiff23 = vecIn2 - vecIn3;
+
+                     vecSum0 = vecIn0 + vecSum14 + vecSum23;
+
+                     vecEven14 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw1 + c7x::reinterpret<V>(vecSum23) * vecDfttw2);
+                     vecEven23 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw2 + c7x::reinterpret<V>(vecSum23) * vecDfttw1);
+                     vecOdd14  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw3 + c7x::reinterpret<V>(vecDiff23) * vecDfttw4));
+                     vecOdd23  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw4 - c7x::reinterpret<V>(vecDiff23) * vecDfttw3));
+
+                     vecSum1 = vecEven14 - vecOdd14;
+                     vecSum2 = vecEven23 - vecOdd23;
+                     vecSum3 = vecEven23 + vecOdd23;
+                     vecSum4 = vecEven14 + vecOdd14;
 
                      __vpred tmp;
                      CVP     addr;
@@ -1123,106 +2411,124 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                   }
                   __SA0_CLOSE();
                }
+               __SA2_CLOSE();
                __SE0_CLOSE();
 
+               cfloat *pDst1 = pDst + 4;
+
                __SE1_OPEN(pSrc + (numPoints / 5) * 4, se1_param);
-               for (uint32_t iter = 0; iter < r5IterCnt; iter++) {
-                  uint32_t offset = 0U, rem = iter, dim = r5Dim0;
-                  for (idx = 0U; idx < r5DimCnt; idx++) {
-                     offset += (rem % 5U) * dim;
-                     rem /= 5U;
-                     dim /= 5U;
-                  }
-                  offset += (r5TailIcnt != 0U) ? ((rem % r5TailIcnt) * r5TailDim) : 0U;
-                  cfloat *pDstLocal1 = pDst1 + offset;
+               __SA2_OPEN(sa2_param);
+
+               for (uint32_t iterSa2 = 0; iterSa2 < r5Sa2IterCnt; iterSa2++) {
+                  cfloat *pDstLocal1 = c7x::strm_agen<2, cfloat>::get_adv(pDst1);
                   __SA1_OPEN(sa1_param);
 
-                  /* 22 + trip_cnt * 12 */
+                  /* 22 + trip_cnt * 7 */
                   for (k = 0; k < loopCnt; k++) {
-                     in0 = c7x::strm_eng<1, cfloat>::get_adv();
-                     in1 = c7x::strm_eng<1, cfloat>::get_adv();
-                     in2 = c7x::strm_eng<1, cfloat>::get_adv();
-                     in3 = c7x::strm_eng<1, cfloat>::get_adv();
-                     in4 = c7x::strm_eng<1, cfloat>::get_adv();
+                     vecIn0 = c7x::strm_eng<1, CV>::get_adv();
+                     vecIn1 = c7x::strm_eng<1, CV>::get_adv();
+                     vecIn2 = c7x::strm_eng<1, CV>::get_adv();
+                     vecIn3 = c7x::strm_eng<1, CV>::get_adv();
+                     vecIn4 = c7x::strm_eng<1, CV>::get_adv();
 
-                     sum0 = in0 + in1 + in2 + in3 + in4;
-                     sum1 = in0 + in1 * dfttw1 + in2 * dfttw2 + in3 * dfttw3 + in4 * dfttw4;
-                     sum2 = in0 + in1 * dfttw2 + in2 * dfttw4 + in3 * dfttw1 + in4 * dfttw3;
-                     sum3 = in0 + in1 * dfttw3 + in2 * dfttw1 + in3 * dfttw4 + in4 * dfttw2;
-                     sum4 = in0 + in1 * dfttw4 + in2 * dfttw3 + in3 * dfttw2 + in4 * dfttw1;
+                     vecSum14  = vecIn1 + vecIn4;
+                     vecDiff14 = vecIn1 - vecIn4;
+                     vecSum23  = vecIn2 + vecIn3;
+                     vecDiff23 = vecIn2 - vecIn3;
 
-                     __vpred ftmp;
-                     cfloat *faddr;
-                     ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-                     __vstore_pred(ftmp, faddr, sum0);
+                     vecSum0 = vecIn0 + vecSum14 + vecSum23;
 
-                     ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-                     __vstore_pred(ftmp, faddr, sum1);
+                     vecEven14 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw1 + c7x::reinterpret<V>(vecSum23) * vecDfttw2);
+                     vecEven23 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw2 + c7x::reinterpret<V>(vecSum23) * vecDfttw1);
+                     vecOdd14  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw3 + c7x::reinterpret<V>(vecDiff23) * vecDfttw4));
+                     vecOdd23  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw4 - c7x::reinterpret<V>(vecDiff23) * vecDfttw3));
 
-                     ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-                     __vstore_pred(ftmp, faddr, sum2);
+                     vecSum1 = vecEven14 - vecOdd14;
+                     vecSum2 = vecEven23 - vecOdd23;
+                     vecSum3 = vecEven23 + vecOdd23;
+                     vecSum4 = vecEven14 + vecOdd14;
 
-                     ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-                     __vstore_pred(ftmp, faddr, sum3);
+                     __vpred tmp;
+                     CVP     addr;
+                     tmp  = c7x::strm_agen<1, CV>::get_vpred();
+                     addr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+                     __vstore_pred(tmp, addr, vecSum0);
 
-                     ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-                     __vstore_pred(ftmp, faddr, sum4);
+                     tmp  = c7x::strm_agen<1, CV>::get_vpred();
+                     addr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+                     __vstore_pred(tmp, addr, vecSum1);
+
+                     tmp  = c7x::strm_agen<1, CV>::get_vpred();
+                     addr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+                     __vstore_pred(tmp, addr, vecSum2);
+
+                     tmp  = c7x::strm_agen<1, CV>::get_vpred();
+                     addr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+                     __vstore_pred(tmp, addr, vecSum3);
+
+                     tmp  = c7x::strm_agen<1, CV>::get_vpred();
+                     addr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+                     __vstore_pred(tmp, addr, vecSum4);
                   }
                   __SA1_CLOSE();
                }
+               __SA2_CLOSE();
                __SE1_CLOSE();
             }
             else {
                /* pureRadix5 with numPoints as 5*/
-               se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX5_LOOP1_PARAM_OFFSET));
-               sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX5_LOOP1_PARAM_OFFSET));
-
-               cfloat in0, in1, in2, in3, in4;
-               cfloat sum0, sum1, sum2, sum3, sum4;
+               se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX5_REORDER_PARAM_OFFSET));
+               sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET));
 
                __SE0_OPEN(pSrc, se0_param);
                __SA0_OPEN(sa0_param);
 
-               /* 22 + trip_cnt * 12 */
+               /* 22 + trip_cnt * 7 */
                for (k = 0; k < numChannels; k++) {
-                  in0 = c7x::strm_eng<0, cfloat>::get_adv();
-                  in1 = c7x::strm_eng<0, cfloat>::get_adv();
-                  in2 = c7x::strm_eng<0, cfloat>::get_adv();
-                  in3 = c7x::strm_eng<0, cfloat>::get_adv();
-                  in4 = c7x::strm_eng<0, cfloat>::get_adv();
+                  vecIn0 = c7x::strm_eng<0, CV>::get_adv();
+                  vecIn1 = c7x::strm_eng<0, CV>::get_adv();
+                  vecIn2 = c7x::strm_eng<0, CV>::get_adv();
+                  vecIn3 = c7x::strm_eng<0, CV>::get_adv();
+                  vecIn4 = c7x::strm_eng<0, CV>::get_adv();
 
-                  sum0 = in0 + in1 + in2 + in3 + in4;
-                  sum1 = in0 + in1 * dfttw1 + in2 * dfttw2 + in3 * dfttw3 + in4 * dfttw4;
-                  sum2 = in0 + in1 * dfttw2 + in2 * dfttw4 + in3 * dfttw1 + in4 * dfttw3;
-                  sum3 = in0 + in1 * dfttw3 + in2 * dfttw1 + in3 * dfttw4 + in4 * dfttw2;
-                  sum4 = in0 + in1 * dfttw4 + in2 * dfttw3 + in3 * dfttw2 + in4 * dfttw1;
+                  vecSum14  = vecIn1 + vecIn4;
+                  vecDiff14 = vecIn1 - vecIn4;
+                  vecSum23  = vecIn2 + vecIn3;
+                  vecDiff23 = vecIn2 - vecIn3;
 
-                  __vpred ftmp;
-                  cfloat *faddr;
-                  ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                  faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                  __vstore_pred(ftmp, faddr, sum0);
+                  vecSum0 = vecIn0 + vecSum14 + vecSum23;
 
-                  ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                  faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                  __vstore_pred(ftmp, faddr, sum1);
+                  vecEven14 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw1 + c7x::reinterpret<V>(vecSum23) * vecDfttw2);
+                  vecEven23 = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum14) * vecDfttw2 + c7x::reinterpret<V>(vecSum23) * vecDfttw1);
+                  vecOdd14  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw3 + c7x::reinterpret<V>(vecDiff23) * vecDfttw4));
+                  vecOdd23  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff14) * vecDfttw4 - c7x::reinterpret<V>(vecDiff23) * vecDfttw3));
 
-                  ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                  faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                  __vstore_pred(ftmp, faddr, sum2);
+                  vecSum1 = vecEven14 - vecOdd14;
+                  vecSum2 = vecEven23 - vecOdd23;
+                  vecSum3 = vecEven23 + vecOdd23;
+                  vecSum4 = vecEven14 + vecOdd14;
 
-                  ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                  faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                  __vstore_pred(ftmp, faddr, sum3);
+                  __vpred tmp;
+                  CVP     addr;
+                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  __vstore_pred(tmp, addr, vecSum0);
 
-                  ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                  faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                  __vstore_pred(ftmp, faddr, sum4);
+                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  __vstore_pred(tmp, addr, vecSum1);
+
+                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  __vstore_pred(tmp, addr, vecSum2);
+
+                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  __vstore_pred(tmp, addr, vecSum3);
+
+                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  __vstore_pred(tmp, addr, vecSum4);
                }
                __SE0_CLOSE();
                __SA0_CLOSE();
@@ -1234,29 +2540,21 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
          CV vecIn0, vecIn1, vecIn2;
          CV vecSum0, vecSum1, vecSum2;
          CV vectw1, vectw2;
-         CV vecDfttw1, vecDfttw2;
+         CV vecSum12, vecDiff12, vecEven, vecOdd;
 
-         __cfloat dfttw1, dfttw2;
+         V vecDfttw1 = (V) RADIX3_DFTTW1;
+         V vecDfttw2 = (V) RADIX3_DFTTW2;
 
          se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_PARAM_OFFSET));
          se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_TWID_PARAM_OFFSET));
          sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX3_PARAM_OFFSET));
 
-         pSrc = (numRadix5Stages > 0) ? ((numRadix4Stages == 0 && numRadix2Stages == 0) ? (cfloat *) pY : (cfloat *) pY) : (cfloat *) pX;
-         pDst = (numRadix5Stages > 0) ? ((numRadix4Stages == 0 && numRadix2Stages == 0) ? (cfloat *) pY : (cfloat *) pX) : (cfloat *) pY; 
+         pSrc = (numRadix5Stages > 0) ? (cfloat *) pY : (cfloat *) pX;
+         pDst = ((numRadix5Stages > 0) && ((numRadix4Stages > 0) || (numRadix2Stages > 0))) ? (cfloat *) pX : (cfloat *) pY;
 
          seCnt1 = numPointsPerDft / 3;
          seCnt2 = (seCnt1 + 3) / 4;
          seCnt3 = numPoints / numPointsPerDft;
-
-         dfttw1.r() = -0.5;
-         dfttw1.i() = -0.86602540378443871;
-
-         dfttw2.r() = -0.5;
-         dfttw2.i() = 0.86602540378443871;
-
-         vecDfttw1 = __duplicate(dfttw1);
-         vecDfttw2 = __duplicate(dfttw2);
 
          /* Execute numRadix3Stages - 1 */
          for (uint32_t r3 = 0; r3 < (numRadix3Stages - 1); r3++) {
@@ -1265,16 +2563,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             se0_param.ICNT3         = seCnt3;
             se0_param.DIM3          = numPointsPerDft;
             se0_param.DECDIM1_WIDTH = seCnt1;
-            se0_param.DECDIM1       = __SE_DECDIM_DIM2;
 
             __SE0_OPEN(pSrc, se0_param);
 
             se1_param.DIM1          = seCnt1;
             se1_param.ICNT2         = seCnt2;
             se1_param.ICNT3         = seCnt3 * numChannels;
-            se1_param.DIM3          = 0;
             se1_param.DECDIM1_WIDTH = seCnt1;
-            se1_param.DECDIM1       = __SE_DECDIM_DIM2;
             __SE1_OPEN(pWLocal, se1_param);
 
             sa0_param.DIM1          = seCnt1;
@@ -1282,13 +2577,12 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             sa0_param.ICNT3         = seCnt3;
             sa0_param.DIM3          = numPointsPerDft;
             sa0_param.DECDIM1_WIDTH = seCnt1;
-            sa0_param.DECDIM1       = __SA_DECDIM_DIM2;
             __SA0_OPEN(sa0_param);
 
-            uint32_t loopCnt = ((seCnt2 * seCnt3) + 1) / 2;
-            
-            /* 21 + trip_cnt * 12 */
-            for (k = 0; k < loopCnt  * numChannels; k++) {
+            uint32_t loopCnt = ((seCnt2 * seCnt3 * numChannels) + 2) / 3;
+
+            /* 20 + trip_cnt * 12 */
+            for (k = 0; k < loopCnt; k++) {
                /* unroll 1 */
                vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                vecIn1 = c7x::strm_eng<0, CV>::get_adv();
@@ -1297,10 +2591,17 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw1 = c7x::strm_eng<1, CV>::get_adv();
                vectw2 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-            
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
                __vpred tmp;
                CVP     addr;
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
@@ -1323,10 +2624,17 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw1 = c7x::strm_eng<1, CV>::get_adv();
                vectw2 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-            
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
                addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
                __vstore_pred(tmp, addr, vecSum0);
@@ -1338,7 +2646,37 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
                addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
                __vstore_pred(tmp, addr, vecSum2 * vectw2);
-               
+
+               /* unroll 3 */
+               vecIn0 = c7x::strm_eng<0, CV>::get_adv();
+               vecIn1 = c7x::strm_eng<0, CV>::get_adv();
+               vecIn2 = c7x::strm_eng<0, CV>::get_adv();
+
+               vectw1 = c7x::strm_eng<1, CV>::get_adv();
+               vectw2 = c7x::strm_eng<1, CV>::get_adv();
+
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+               __vstore_pred(tmp, addr, vecSum0);
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+               __vstore_pred(tmp, addr, vecSum1 * vectw1);
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
+               __vstore_pred(tmp, addr, vecSum2 * vectw2);
             }
             numPointsPerDft /= 3U;
             pWLocal += numPointsPerDft * 2;
@@ -1358,16 +2696,13 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             se0_param.ICNT3         = seCnt3;
             se0_param.DIM3          = numPointsPerDft;
             se0_param.DECDIM1_WIDTH = seCnt1;
-            se0_param.DECDIM1       = __SE_DECDIM_DIM2;
 
             __SE0_OPEN(pSrc, se0_param);
 
             se1_param.DIM1          = seCnt1;
             se1_param.ICNT2         = seCnt2;
             se1_param.ICNT3         = seCnt3  * numChannels;
-            se1_param.DIM3          = 0;
             se1_param.DECDIM1_WIDTH = seCnt1;
-            se1_param.DECDIM1       = __SE_DECDIM_DIM2;
             __SE1_OPEN(pWLocal, se1_param);
 
             sa0_param.DIM1          = seCnt1;
@@ -1375,13 +2710,12 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             sa0_param.ICNT3         = seCnt3;
             sa0_param.DIM3          = numPointsPerDft;
             sa0_param.DECDIM1_WIDTH = seCnt1;
-            sa0_param.DECDIM1       = __SA_DECDIM_DIM2;
             __SA0_OPEN(sa0_param);
 
-            uint32_t loopCnt = ((seCnt2 * seCnt3) + 1) / 2;
+            uint32_t loopCnt = ((seCnt2 * seCnt3 * numChannels) + 2) / 3;
 
-            /* 21 + trip_cnt * 12 */
-            for (k = 0; k < loopCnt  * numChannels; k++) {
+            /* 20 + trip_cnt * 12 */
+            for (k = 0; k < loopCnt; k++) {
                /* unroll 1 */
                vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                vecIn1 = c7x::strm_eng<0, CV>::get_adv();
@@ -1390,10 +2724,17 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw1 = c7x::strm_eng<1, CV>::get_adv();
                vectw2 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-            
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
                __vpred tmp;
                CVP     addr;
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
@@ -1416,10 +2757,48 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
                vectw1 = c7x::strm_eng<1, CV>::get_adv();
                vectw2 = c7x::strm_eng<1, CV>::get_adv();
 
-               vecSum0 = vecIn0 + vecIn1 + vecIn2;
-               vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-               vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-            
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+               __vstore_pred(tmp, addr, vecSum0);
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+               __vstore_pred(tmp, addr, vecSum1 * vectw1);
+
+               tmp  = c7x::strm_agen<0, CV>::get_vpred();
+               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+               __vstore_pred(tmp, addr, vecSum2 * vectw2);
+
+               /* unroll 3 */
+               vecIn0 = c7x::strm_eng<0, CV>::get_adv();
+               vecIn1 = c7x::strm_eng<0, CV>::get_adv();
+               vecIn2 = c7x::strm_eng<0, CV>::get_adv();
+
+               vectw1 = c7x::strm_eng<1, CV>::get_adv();
+               vectw2 = c7x::strm_eng<1, CV>::get_adv();
+
+               vecSum12  = vecIn1 + vecIn2;
+               vecDiff12 = vecIn1 - vecIn2;
+
+               vecSum0 = vecIn0 + vecSum12;
+
+               vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+               vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+               vecSum1 = vecEven - vecOdd;
+               vecSum2 = vecEven + vecOdd;
+
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
                addr = c7x::strm_agen<0, CV>::get_adv(pDst);
                __vstore_pred(tmp, addr, vecSum0);
@@ -1444,1260 +2823,85 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             __SA0_CLOSE();
          }
          else {
-               /* Last stage of the Radix-3 + digit Reversal*/
-               if(numPoints == 3)
-               {
-                  /* pureRadix3 with numPoints as 3*/
-                  se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_RADIX3_LOOP1_PARAM_OFFSET));
-                  sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_RADIX3_LOOP1_PARAM_OFFSET));
+            /* Last stage of the Radix-3 + digit Reversal*/
+            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET));
+            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET));
+            sa1_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX3_REORDER_PARAM_OFFSET));
 
-                  cfloat in0, in1, in2;
-                  cfloat sum0, sum1, sum2;
+            uint32_t loopCnt = (((numPoints + 8) / 9) * numChannels) / r3Sa1IterCnt;
 
-                  __SE0_OPEN(pSrc, se0_param);
-                  __SA0_OPEN(sa0_param);
-                  /* 16 + trip_cnt * 6 */
-                  for (k = 0; k < numChannels; k++) {
-                     in0 = c7x::strm_eng<0, cfloat>::get_adv();
-                     in1 = c7x::strm_eng<0, cfloat>::get_adv();
-                     in2 = c7x::strm_eng<0, cfloat>::get_adv();
+            __SE0_OPEN(pSrc, se0_param);
+            __SA1_OPEN(sa1_param);
 
-                     sum0 = in0 + in1 + in2;
-                     sum1 = in0 + in1 * dfttw1 + in2 * dfttw2;
-                     sum2 = in0 + in1 * dfttw2 + in2 * dfttw1;
-
-                     __vpred ftmp;
-                     cfloat *faddr;
-                     ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                     __vstore_pred(ftmp, faddr, sum0);
-
-                     ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                     __vstore_pred(ftmp, faddr, sum1);
-
-                     ftmp  = c7x::strm_agen<0, cfloat>::get_vpred();
-                     faddr = c7x::strm_agen<0, cfloat>::get_adv(pDst);
-                     __vstore_pred(ftmp, faddr, sum2);
-                  }
-
-               __SE0_CLOSE();
-               __SA0_CLOSE();
-            }
-            else if (numPoints == 9) {
-               se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET));
-               sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET));
-
-               __SE0_OPEN(pSrc, se0_param);
+            for (uint32_t iterSa1 = 0; iterSa1 < r3Sa1IterCnt; iterSa1++) {
+               cfloat *pDstLocal = c7x::strm_agen<1, cfloat>::get_adv(pDst);
                __SA0_OPEN(sa0_param);
 
-               for (k = 0; k < (numPoints / 9) * numChannels; k++) {
+               /* 15 + trip_cnt * 3 */
+               for (k = 0; k < loopCnt; k++) {
                   vecIn0 = c7x::strm_eng<0, CV>::get_adv();
                   vecIn1 = c7x::strm_eng<0, CV>::get_adv();
                   vecIn2 = c7x::strm_eng<0, CV>::get_adv();
 
-                  vecSum0 = vecIn0 + vecIn1 + vecIn2;
-                  vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-                  vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
+                  vecSum12  = vecIn1 + vecIn2;
+                  vecDiff12 = vecIn1 - vecIn2;
+
+                  vecSum0 = vecIn0 + vecSum12;
+
+                  vecEven = vecIn0 + c7x::reinterpret<CV>(c7x::reinterpret<V>(vecSum12) * vecDfttw1);
+                  vecOdd  = __vcrot90sp_vv(c7x::reinterpret<CV>(c7x::reinterpret<V>(vecDiff12) * vecDfttw2));
+
+                  vecSum1 = vecEven - vecOdd;
+                  vecSum2 = vecEven + vecOdd;
 
                   __vpred tmp;
                   CVP     addr;
                   tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
                   __vstore_pred(tmp, addr, vecSum0);
 
                   tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
                   __vstore_pred(tmp, addr, vecSum1);
 
                   tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pDst);
+                  addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
                   __vstore_pred(tmp, addr, vecSum2);
                }
-               __SE0_CLOSE();
                __SA0_CLOSE();
             }
-            else{
-               se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET));
-               sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET));
-
-               uint32_t loopCnt = ((numPoints / 27) * numChannels) / r3IterCnt;
-
-               __SE0_OPEN(pSrc, se0_param);
-               for (uint32_t iter = 0; iter < r3IterCnt; iter++) {
-                  uint32_t offset = 0U, rem = iter, dim = r3Dim0;
-                  for (idx = 0U; idx < r3DimCnt; idx++) {
-                     offset += (rem % 3U) * dim;
-                     rem /= 3U;
-                     dim /= 3U;
-                  }
-                  offset += (r3TailIcnt != 0U) ? ((rem % r3TailIcnt) * r3TailDim) : 0U;
-                  cfloat *pDstLocal = pDst + offset;
-                  __SA0_OPEN(sa0_param);
-
-                  /* 18 + trip_cnt * 14 */
-                  for (k = 0; k < loopCnt; k++) {
-                     vecIn0 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn1 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn2 = c7x::strm_eng<0, CV>::get_adv();
-
-                     vecSum0 = vecIn0 + vecIn1 + vecIn2;
-                     vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-                     vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-
-                     __vpred tmp;
-                     CVP     addr;
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum0);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum1);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum2);
-
-                     vecIn0 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn1 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn2 = c7x::strm_eng<0, CV>::get_adv();
-
-                     vecSum0 = vecIn0 + vecIn1 + vecIn2;
-                     vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-                     vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum0);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum1);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum2);
-
-                     vecIn0 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn1 = c7x::strm_eng<0, CV>::get_adv();
-                     vecIn2 = c7x::strm_eng<0, CV>::get_adv();
-
-                     vecSum0 = vecIn0 + vecIn1 + vecIn2;
-                     vecSum1 = vecIn0 + vecIn1 * vecDfttw1 + vecIn2 * vecDfttw2;
-                     vecSum2 = vecIn0 + vecIn1 * vecDfttw2 + vecIn2 * vecDfttw1;
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum0);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum1);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                     addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-                     __vstore_pred(tmp, addr, vecSum2);
-                  }
-
-                  __SA0_CLOSE();
-               }
-               __SE0_CLOSE();
-            }
+            __SA1_CLOSE();
+            __SE0_CLOSE();
          }
       }
      
       /* Execute Radix-4 / Radix-2 stages */
       if (numRadix4Stages > 0 || numRadix2Stages > 0) {
-         CV vX_0, vX_N_4, vX_N_2, vX_3N_4;
-         CV vSum1, vSum2, vDiff1, vDiff2;
-         CV vTwX1, vTwX2, vTwX3;
-         CV vX0Temp, vX1Temp, vX2Temp, vX3Temp;
-         CV vX0, vX1, vX2, vX3;
-         CV vX_0_1, vX_N_4_1, vX_N_2_1, vX_3N_4_1;
-         CV vSum1_1, vSum2_1, vDiff1_1, vDiff2_1;
-         CV vX0_1, vX1_1, vX2_1, vX3_1;
-         CV vX0_2PtDft_1, vX0_2PtDft_2;
-         CV vX1_2PtDft_1, vX1_2PtDft_2;
-         CV vX2_2PtDft_1, vX2_2PtDft_2;
-         CV vX3_2PtDft_1, vX3_2PtDft_2;
-
-         uint32_t bitRevChannels = pStageInfo[4];
-         uint32_t bitRevPoints   = pStageInfo[5];
-
-
-         
-         if(numPointsPerDft >= 32)
-         {
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP1_PARAM_OFFSET));
-            se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET));
-            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP1_PARAM_OFFSET));
-            seCnt1    = numPointsPerDft >> 2;
-            seCnt2    = numPointsPerDft >> 4;
-
-            pSrc = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pY : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pY : (cfloat *) pX;
-            pDst = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pX : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pX : (cfloat *) pY;
-
-            while (numPointsPerDft >= 16) {
-
-               seCnt6          = seCnt3 * numChannels;
-               se0_param.ICNT1 = 4;
-               se0_param.DIM1  = seCnt1; /* 4 quarters(Offsets: 0, N/4, N/2, 3N/4) */
-               se0_param.ICNT2 = seCnt2;
-               se0_param.DIM2  = 4; /* Number of 8-point fetches within each quarter */
-               se0_param.ICNT3 = seCnt6;
-               se0_param.DIM3  = numPointsPerDft; /* Number of DFT's for all channels    */
-               __SE0_OPEN((void *) pSrc, se0_param);
-
-               se1_param.ICNT1 = 3;
-               se1_param.DIM1  = seCnt1; /* Twiddle factors for x1, x2 and x3      */
-               se1_param.ICNT2 = seCnt2; /* Number of 8-point fetches within each  quarter*/
-               se1_param.DIM2  = 4;
-               se1_param.ICNT3 = seCnt6; /* Number of DFT's for all channels       */
-               se1_param.DIM3  = 0;
-               __SE1_OPEN((void *) pWLocal, se1_param);
-
-               sa0_param.ICNT1 = 4;
-               sa0_param.DIM1  = seCnt1; /* Save to each of the 4 quarters         */
-               sa0_param.ICNT2 = seCnt2;
-               sa0_param.DIM2  = 4;
-               /* Number of 8-point stores within each quarter */
-               sa0_param.ICNT3 = seCnt6;
-               sa0_param.DIM3  = numPointsPerDft; /* Number of DFT's */
-               __SA0_OPEN(sa0_param);
-
-               /* Loop is unrolled twice for better optimization */
-               for (k = 0; k < numPoints * numChannels; k += 32) {
-
-                  /* First iteration of loop unroll */
-                  vX_0    = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
-
-                  vSum1  = vX_0 + vX_N_2;
-                  vSum2  = vX_N_4 + vX_3N_4;
-                  vDiff1 = vX_0 - vX_N_2;
-                  vDiff2 = vX_N_4 - vX_3N_4;
-
-                  vTwX1 = c7x::strm_eng<1, CV>::get_adv();
-                  vTwX2 = c7x::strm_eng<1, CV>::get_adv();
-                  vTwX3 = c7x::strm_eng<1, CV>::get_adv();
-
-                  vX0Temp = vSum1 + vSum2;
-                  vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
-                  vX2Temp = vSum1 - vSum2;
-                  vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                  vX0 = vX0Temp;
-                  vX1 = __complex_multiply(vX1Temp, vTwX1);
-                  vX2 = __complex_multiply(vX2Temp, vTwX2);
-                  vX3 = __complex_multiply(vX3Temp, vTwX3);
-
-                  __vpred tmp;
-                  CVP     addr;
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX0);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX2);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX1);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX3);
-
-                  /* Second iteration of loop unroll */
-                  vX_0    = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
-
-                  vSum1  = vX_0 + vX_N_2;
-                  vSum2  = vX_N_4 + vX_3N_4;
-                  vDiff1 = vX_0 - vX_N_2;
-                  vDiff2 = vX_N_4 - vX_3N_4;
-
-                  vTwX1 = c7x::strm_eng<1, CV>::get_adv();
-                  vTwX2 = c7x::strm_eng<1, CV>::get_adv();
-                  vTwX3 = c7x::strm_eng<1, CV>::get_adv();
-
-                  vX0Temp = vSum1 + vSum2;
-                  vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
-                  vX2Temp = vSum1 - vSum2;
-                  vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                  vX0 = vX0Temp;
-                  vX1 = __complex_multiply(vX1Temp, vTwX1);
-                  vX2 = __complex_multiply(vX2Temp, vTwX2);
-                  vX3 = __complex_multiply(vX3Temp, vTwX3);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX0);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX2);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX1);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, vX3);
-               }
-               __SA0_CLOSE();
-               __SE0_CLOSE();
-               __SE1_CLOSE();
-
-               numPointsPerDft >>= 2;
-               pWLocal += numPointsPerDft * 3;
-               seCnt1 >>= 2;
-               seCnt2 >>= 2;
-               seCnt3 <<= 2;
-            }
-
-            if (numPointsPerDft == 16) {
-               /* 16-point stage */
-               se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP2_PARAM_OFFSET));
-               __SE0_OPEN((void *) pSrc, se0_param);
-               __SE1_OPEN((void *) (pSrc + 8), se0_param);
-
-               sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP2_PARAM_OFFSET));
-               __SA0_OPEN(sa0_param);
-
-               vTwX1 = *((CVP) pWLocal);
-               vTwX2 = *((CVP) (pWLocal + 4));
-               vTwX3 = *((CVP) (pWLocal + 8));
-
-#if __C7X_HOSTEM__
-               vTwX1 = CV(vTwX1.lo(), vTwX1.lo());
-               vTwX2 = CV(vTwX2.lo(), vTwX2.lo());
-               vTwX3 = CV(vTwX3.lo(), vTwX3.lo());
-#else
-               vTwX1 = (CV) (vTwX1.lo(), vTwX1.lo());
-               vTwX2 = (CV) (vTwX2.lo(), vTwX2.lo());
-               vTwX3 = (CV) (vTwX3.lo(), vTwX3.lo());
-#endif
-
-               for (k = 0; k < numPoints * numChannels; k += 32) {
-                  vX_0    = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_2  = c7x::strm_eng<1, CV>::get_adv();
-                  vX_3N_4 = c7x::strm_eng<1, CV>::get_adv();
-
-                  vSum1  = vX_0 + vX_N_2;
-                  vSum2  = vX_N_4 + vX_3N_4;
-                  vDiff1 = vX_0 - vX_N_2;
-                  vDiff2 = vX_N_4 - vX_3N_4;
-
-                  vX0Temp = vSum1 + vSum2;
-                  vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
-                  vX2Temp = vSum1 - vSum2;
-                  vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                  vX0 = vX0Temp;
-                  vX1 = __complex_multiply(vX1Temp, vTwX1);
-                  vX2 = __complex_multiply(vX2Temp, vTwX2);
-                  vX3 = __complex_multiply(vX3Temp, vTwX3);
-
-#if __C7X_HOSTEM__
-                  __vpred tmp = c7x::strm_agen<0, CV>::get_vpred();
-                  CVP     addr;
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, CV(vX0.lo(), vX2.lo()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, CV(vX1.lo(), vX3.lo()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, CV(vX0.hi(), vX2.hi()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, CV(vX1.hi(), vX3.hi()));
-#else
-                  __vpred tmp = c7x::strm_agen<0, CV>::get_vpred();
-                  CVP     addr;
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, (CV) (vX0.lo(), vX2.lo()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, (CV) (vX1.lo(), vX3.lo()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, (CV) (vX0.hi(), vX2.hi()));
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred();
-                  addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-                  __vstore_pred(tmp, addr, (CV) (vX1.hi(), vX3.hi()));
-#endif
-               }
-               __SA0_CLOSE();
-               __SE0_CLOSE();
-               __SE1_CLOSE();
-            }
-            else {
-#if 0
-               /* 32-point stage */
-               se0_param = *(
-                     (__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
-               __SE0_OPEN (pSrc, se0_param);
-
-               sa0_param = *(
-                     (__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
-               __SA0_OPEN (sa0_param);
-
-               vTwX1 = *((CVP) pWLocal);
-               vTwX2 = *((CVP) (pWLocal + 8));
-               vTwX3 = *((CVP) (pWLocal + 16));
-
-               for (k = 0; k < numPoints * numChannels; k += 32) {
-                  vX_0    = c7x::strm_eng<0, CV>::get_adv ();
-                  vX_N_4  = c7x::strm_eng<0, CV>::get_adv ();
-                  vX_N_2  = c7x::strm_eng<0, CV>::get_adv ();
-                  vX_3N_4 = c7x::strm_eng<0, CV>::get_adv ();
-
-                  vSum1  = vX_0 + vX_N_2;
-                  vSum2  = vX_N_4 + vX_3N_4;
-                  vDiff1 = vX_0 - vX_N_2;
-                  vDiff2 = vX_N_4 - vX_3N_4;
-
-                  vX0Temp = vSum1 + vSum2;
-                  vX1Temp = vDiff1 - __vcrot90sp_vv (vDiff2);
-                  vX2Temp = vSum1 - vSum2;
-                  vX3Temp = vDiff1 + __vcrot90sp_vv (vDiff2);
-
-                  vX0 = vX0Temp;
-                  vX1 = __complex_multiply (vX1Temp, vTwX1);
-                  vX2 = __complex_multiply (vX2Temp, vTwX2);
-                  vX3 = __complex_multiply (vX3Temp, vTwX3);
-
-                  __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
-                  CVP     addr;
-                  addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
-                  __vstore_pred (tmp, addr, vX0);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                  addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
-                  __vstore_pred (tmp, addr, vX2);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                  addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
-                  __vstore_pred (tmp, addr, vX1);
-
-                  tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                  addr = c7x::strm_agen<0, CV>::get_adv (pSrc);
-                  __vstore_pred (tmp, addr, vX3);
-               }
-               __SE0_CLOSE ();
-               __SA0_CLOSE ();
-#endif // if 0
-            }
-
-            /* numPointsPerDft >>= 2; */
-            /* pWLocal += numPointsPerDft * 3; */
-
-            if (numPointsPerDft == 4) {
-               /* 4-point stage with bit-reversal */
-
-               if (numPoints == 16) {
-#if 0
-// clang-format off
-#if __C7X_HOSTEM__
-                  c7x::uchar_vec vXPermCtrl  = c7x::uchar_vec(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
-                                                0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-                                                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-                                                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
-                                                0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
-                                                0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
-#else
-                  c7x::uchar_vec vXPermCtrl  = (c7x::uchar_vec)(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
-                                                0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-                                                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-                                                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
-                                                0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
-                                                0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
-#endif
-               // clang-format on
-
-                  se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock +
-                                                      SE_LOOP4_PARAM_OFFSET));
-                  __SE0_OPEN ((void *) pSrc, se0_param);
-
-                  sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock +
-                                                      SA_LOOP4_PARAM_OFFSET));
-                  __SA0_OPEN (sa0_param);
-
-                  for (k = 0; k < numChannels << 4; k += 32) {
-                     vX_0    = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_4  = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_2  = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_3N_4 = c7x::strm_eng<0, CV>::get_adv ();
-
-                     vSum1  = vX_0 + vX_N_2;
-                     vSum2  = vX_N_4 + vX_3N_4;
-                     vDiff1 = vX_0 - vX_N_2;
-                     vDiff2 = vX_N_4 - vX_3N_4;
-
-                     vX0 = vSum1 + vSum2;
-                     vX1 = vDiff1 - __vcrot90sp_vv (vDiff2);
-                     vX2 = vSum1 - vSum2;
-                     vX3 = vDiff1 + __vcrot90sp_vv (vDiff2);
-
-                     vX01_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1),
-                                          c7x::as_uchar_vec (vX0)));
-                     vX23_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3),
-                                          c7x::as_uchar_vec (vX2)));
-                     vX01_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1),
-                                          c7x::as_uchar_vec (vX0)));
-                     vX23_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3),
-                                          c7x::as_uchar_vec (vX2)));
-
-                     __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
-                     CVP     addr;
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_hi);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_hi);
-                  }
-                  __SE0_CLOSE ();
-                  __SA0_CLOSE ();
-#endif // #if 0
-               }
-               else {
-                  se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET));
-                  __SE0_OPEN((void *) pSrc, se0_param);
-
-                  numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
-                  /* pY0 = &pYLocal[0x00000000u]; */
-                  /* pY1 = &pYLocal[0x40000000u >> numLeadingZeros]; */
-                  /* pY2 = &pYLocal[0x80000000u >> numLeadingZeros]; */
-                  /* pY3 = &pYLocal[0xC0000000u >> numLeadingZeros]; */
-
-                  pY0 = (cfloat *) (pDst + 0);
-                  pY1 = (cfloat *) (pDst + (0x40000000u >> numLeadingZeros));
-                  pY2 = (cfloat *) (pDst + (0x80000000u >> numLeadingZeros));
-                  pY3 = (cfloat *) (pDst + (0xC0000000u >> numLeadingZeros));
-
-#ifdef CL7X_HE_CFLOAT_PTR_BUG
-                  float *myPY0 = (float *) pY0;
-                  float *myPY1 = (float *) pY1;
-                  float *myPY2 = (float *) pY2;
-                  float *myPY3 = (float *) pY3;
-#endif
-
-                  for (l = 0; l < bitRevChannels; l++) {
-                     for (k = 0; k < bitRevPoints >> 2; k += 4) {
-                        offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
-
-                        vX_0    = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
-                        vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
-
-                        vSum1  = vX_0 + vX_N_2;
-                        vSum2  = vX_N_4 + vX_3N_4;
-                        vDiff1 = vX_0 - vX_N_2;
-                        vDiff2 = vX_N_4 - vX_3N_4;
-
-                        vX0 = vSum1 + vSum2;
-                        vX1 = vDiff1 - __vcrot90sp_vv(vDiff2);
-                        vX2 = vSum1 - vSum2;
-                        vX3 = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                        /* __vstore_reverse_bit ((CVP) &pY0[offsetBitReverse],
-                        */
-                        /*                       vX0); */
-                        /* __vstore_reverse_bit ((CVP) &pY1[offsetBitReverse],
-                        */
-                        /*                       vX1); */
-                        /* __vstore_reverse_bit ((CVP) &pY2[offsetBitReverse],
-                        */
-                        /*                       vX2); */
-                        /* __vstore_reverse_bit ((CVP) &pY3[offsetBitReverse],
-                        */
-                        /*                       vX3); */
-
-                        __vstore_reverse_bit((CVP) (pY0 + offsetBitReverse), vX0);
-                        __vstore_reverse_bit((CVP) (pY1 + offsetBitReverse), vX1);
-                        __vstore_reverse_bit((CVP) (pY2 + offsetBitReverse), vX2);
-                        __vstore_reverse_bit((CVP) (pY3 + offsetBitReverse), vX3);
-                     }
-
-#ifdef CL7X_HE_CFLOAT_PTR_BUG
-                     myPY0 += (bitRevPoints << 1);
-                     myPY1 += (bitRevPoints << 1);
-                     myPY2 += (bitRevPoints << 1);
-                     myPY3 += (bitRevPoints << 1);
-
-                     pY0 = (cfloat *) myPY0;
-                     pY1 = (cfloat *) myPY1;
-                     pY2 = (cfloat *) myPY2;
-                     pY3 = (cfloat *) myPY3;
-
-#else
-                     pY0 += bitRevPoints;
-                     pY1 += bitRevPoints;
-                     pY2 += bitRevPoints;
-                     pY3 += bitRevPoints;
-#endif
-                  }
-                  __SE0_CLOSE();
-               }
-            }
-            else {
-               /* 4-point stage followed by 2-point stage with bit-reversal */
-
-#if __C7X_HOSTEM__
-               pWLocal += 1;
-               twTemp = *pWLocal;
-               vTwX1  = CV(twTemp, twTemp, twTemp, twTemp);
-               pWLocal += 2;
-               twTemp = *pWLocal;
-               vTwX2  = CV(twTemp, twTemp, twTemp, twTemp);
-               pWLocal += 2;
-               twTemp = *pWLocal;
-               vTwX3  = CV(twTemp, twTemp, twTemp, twTemp);
-#else
-               pWLocal += 1;
-               twTemp = *pWLocal;
-               vTwX1  = (CV) (twTemp, twTemp, twTemp, twTemp);
-               pWLocal += 2;
-               twTemp = *pWLocal;
-               vTwX2  = (CV) (twTemp, twTemp, twTemp, twTemp);
-               pWLocal += 2;
-               twTemp = *pWLocal;
-               vTwX3  = (CV) (twTemp, twTemp, twTemp, twTemp);
-
-#endif
-
-#if 0
-               if (numPoints == 32) {
-
-// clang-format off
-#if __C7X_HOSTEM__
-                  c7x::uchar_vec vXPermCtrl  = c7x::uchar_vec(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
-                                                0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-                                                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-                                                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
-                                                0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
-                                                0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
-#else
-                  c7x::uchar_vec vXPermCtrl  = (c7x::uchar_vec)(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
-                                                0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-                                                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-                                                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
-                                                0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
-                                                0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F);
-#endif
-               // clang-format on
-                  CV vX01_2PtDft_1_lo, vX23_2PtDft_1_lo, vX01_2PtDft_2_lo,
-                     vX23_2PtDft_2_lo;
-                  CV vX01_2PtDft_1_hi, vX23_2PtDft_1_hi, vX01_2PtDft_2_hi,
-                     vX23_2PtDft_2_hi;
-
-                  se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock +
-                                                      SE_LOOP6_PARAM_OFFSET));
-                  __SE0_OPEN ((void *) pSrc, se0_param);
-
-                  sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock +
-                                                      SA_LOOP6_PARAM_OFFSET));
-                  __SA0_OPEN (sa0_param);
-
-                  for (k = 0; k < numChannels << 5; k += 64) {
-                     vX_0      = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_0_1    = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_4    = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_4_1  = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_2    = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_N_2_1  = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_3N_4   = c7x::strm_eng<0, CV>::get_adv ();
-                     vX_3N_4_1 = c7x::strm_eng<0, CV>::get_adv ();
-
-                     vSum1  = vX_0 + vX_N_2;
-                     vSum2  = vX_N_4 + vX_3N_4;
-                     vDiff1 = vX_0 - vX_N_2;
-                     vDiff2 = vX_N_4 - vX_3N_4;
-
-                     vX0 = vSum1 + vSum2;
-                     vX1 = vDiff1 - __vcrot90sp_vv (vDiff2);
-                     vX2 = vSum1 - vSum2;
-                     vX3 = vDiff1 + __vcrot90sp_vv (vDiff2);
-
-                     vSum1_1  = vX_0_1 + vX_N_2_1;
-                     vSum2_1  = vX_N_4_1 + vX_3N_4_1;
-                     vDiff1_1 = vX_0_1 - vX_N_2_1;
-                     vDiff2_1 = vX_N_4_1 - vX_3N_4_1;
-
-                     vX0Temp = vSum1_1 + vSum2_1;
-                     vX1Temp = vDiff1_1 - __vcrot90sp_vv (vDiff2_1);
-                     vX2Temp = vSum1_1 - vSum2_1;
-                     vX3Temp = vDiff1_1 + __vcrot90sp_vv (vDiff2_1);
-
-                     vX0_1 = vX0Temp;
-                     vX1_1 = __complex_multiply (vX1Temp, vTwX1);
-                     vX2_1 = __complex_multiply (vX2Temp, vTwX2);
-                     vX3_1 = __complex_multiply (vX3Temp, vTwX3);
-
-                     vX0_2PtDft_1 = vX0 + vX0_1;
-                     vX0_2PtDft_2 = vX0 - vX0_1;
-                     vX1_2PtDft_1 = vX1 + vX1_1;
-                     vX1_2PtDft_2 = vX1 - vX1_1;
-                     vX2_2PtDft_1 = vX2 + vX2_1;
-                     vX2_2PtDft_2 = vX2 - vX2_1;
-                     vX3_2PtDft_1 = vX3 + vX3_1;
-                     vX3_2PtDft_2 = vX3 - vX3_1;
-
-                     /* Permute to obtain bit-reversal order */
-                     vX01_2PtDft_1_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_1),
-                                          c7x::as_uchar_vec (vX0_2PtDft_1)));
-                     vX23_2PtDft_1_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_1),
-                                          c7x::as_uchar_vec (vX2_2PtDft_1)));
-                     vX01_2PtDft_2_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_2),
-                                          c7x::as_uchar_vec (vX0_2PtDft_2)));
-                     vX23_2PtDft_2_lo = c7x::as_cfloat_vec (
-                           __vpermll_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_2),
-                                          c7x::as_uchar_vec (vX2_2PtDft_2)));
-                     vX01_2PtDft_1_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_1),
-                                          c7x::as_uchar_vec (vX0_2PtDft_1)));
-                     vX23_2PtDft_1_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_1),
-                                          c7x::as_uchar_vec (vX2_2PtDft_1)));
-                     vX01_2PtDft_2_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX1_2PtDft_2),
-                                          c7x::as_uchar_vec (vX0_2PtDft_2)));
-                     vX23_2PtDft_2_hi = c7x::as_cfloat_vec (
-                           __vpermhh_yvvv (vXPermCtrl, c7x::as_uchar_vec (vX3_2PtDft_2),
-                                          c7x::as_uchar_vec (vX2_2PtDft_2)));
-
-                     __vpred tmp = c7x::strm_agen<0, CV>::get_vpred ();
-                     CVP     addr;
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_2PtDft_1_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_2PtDft_1_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_2PtDft_2_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_2PtDft_2_lo);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_2PtDft_1_hi);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_2PtDft_1_hi);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX01_2PtDft_2_hi);
-
-                     tmp  = c7x::strm_agen<0, CV>::get_vpred ();
-                     addr = c7x::strm_agen<0, CV>::get_adv (pDst);
-                     __vstore_pred (tmp, addr, vX23_2PtDft_2_hi);
-                  }
-                  __SE0_CLOSE ();
-                  __SA0_CLOSE ();
-
-               }
-#endif // if (numPoints == 32)
-                     /* else */
-               {
-
-                  se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP7_PARAM_OFFSET));
-                  __SE0_OPEN((void *) pSrc, se0_param);
-
-                  numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
-
-                  /* pY0 = &pYLocal[0x00000000u]; */
-                  /* pY1 = &pYLocal[0x80000000u >> numLeadingZeros]; */
-                  /* pY2 = &pYLocal[0x20000000u >> numLeadingZeros]; */
-                  /* pY3 = &pYLocal[0xA0000000u >> numLeadingZeros]; */
-                  /* pY4 = &pYLocal[0x40000000u >> numLeadingZeros]; */
-                  /* pY5 = &pYLocal[0xC0000000u >> numLeadingZeros]; */
-                  /* pY6 = &pYLocal[0x60000000u >> numLeadingZeros]; */
-                  /* pY7 = &pYLocal[0xE0000000u >> numLeadingZeros]; */
-
-                  pY0 = (cfloat *) (pDst + (0x00000000u));
-                  pY1 = (cfloat *) (pDst + (0x80000000u >> numLeadingZeros));
-                  pY2 = (cfloat *) (pDst + (0x20000000u >> numLeadingZeros));
-                  pY3 = (cfloat *) (pDst + (0xA0000000u >> numLeadingZeros));
-                  pY4 = (cfloat *) (pDst + (0x40000000u >> numLeadingZeros));
-                  pY5 = (cfloat *) (pDst + (0xC0000000u >> numLeadingZeros));
-                  pY6 = (cfloat *) (pDst + (0x60000000u >> numLeadingZeros));
-                  pY7 = (cfloat *) (pDst + (0xE0000000u >> numLeadingZeros));
-
-#ifdef CL7X_HE_CFLOAT_PTR_BUG
-                  float *myPY0 = (float *) pY0;
-                  float *myPY1 = (float *) pY1;
-                  float *myPY2 = (float *) pY2;
-                  float *myPY3 = (float *) pY3;
-                  float *myPY4 = (float *) pY4;
-                  float *myPY5 = (float *) pY5;
-                  float *myPY6 = (float *) pY6;
-                  float *myPY7 = (float *) pY7;
-#endif
-
-                  for (l = 0; l < bitRevChannels; l++) {
-                     for (k = 0; k < bitRevPoints >> 2; k += 8) {
-                        offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
-
-                        vX_0      = c7x::strm_eng<0, CV>::get_adv();
-                        vX_0_1    = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_4    = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_4_1  = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_2    = c7x::strm_eng<0, CV>::get_adv();
-                        vX_N_2_1  = c7x::strm_eng<0, CV>::get_adv();
-                        vX_3N_4   = c7x::strm_eng<0, CV>::get_adv();
-                        vX_3N_4_1 = c7x::strm_eng<0, CV>::get_adv();
-
-                        vSum1  = vX_0 + vX_N_2;
-                        vSum2  = vX_N_4 + vX_3N_4;
-                        vDiff1 = vX_0 - vX_N_2;
-                        vDiff2 = vX_N_4 - vX_3N_4;
-
-                        vX0 = vSum1 + vSum2;
-                        vX1 = vDiff1 - __vcrot90sp_vv(vDiff2);
-                        vX2 = vSum1 - vSum2;
-                        vX3 = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                        vSum1_1  = vX_0_1 + vX_N_2_1;
-                        vSum2_1  = vX_N_4_1 + vX_3N_4_1;
-                        vDiff1_1 = vX_0_1 - vX_N_2_1;
-                        vDiff2_1 = vX_N_4_1 - vX_3N_4_1;
-
-                        vX0Temp = vSum1_1 + vSum2_1;
-                        vX1Temp = vDiff1_1 - __vcrot90sp_vv(vDiff2_1);
-                        vX2Temp = vSum1_1 - vSum2_1;
-                        vX3Temp = vDiff1_1 + __vcrot90sp_vv(vDiff2_1);
-
-                        vX0_1 = vX0Temp;
-                        vX1_1 = __complex_multiply(vX1Temp, vTwX1);
-                        vX2_1 = __complex_multiply(vX2Temp, vTwX2);
-                        vX3_1 = __complex_multiply(vX3Temp, vTwX3);
-
-                        vX0_2PtDft_1 = vX0 + vX0_1;
-                        vX0_2PtDft_2 = vX0 - vX0_1;
-                        vX1_2PtDft_1 = vX1 + vX1_1;
-                        vX1_2PtDft_2 = vX1 - vX1_1;
-                        vX2_2PtDft_1 = vX2 + vX2_1;
-                        vX2_2PtDft_2 = vX2 - vX2_1;
-                        vX3_2PtDft_1 = vX3 + vX3_1;
-                        vX3_2PtDft_2 = vX3 - vX3_1;
-
-                        __vstore_reverse_bit((CVP) (pY0 + offsetBitReverse), vX0_2PtDft_1);
-                        __vstore_reverse_bit((CVP) (pY1 + offsetBitReverse), vX0_2PtDft_2);
-                        __vstore_reverse_bit((CVP) (pY2 + offsetBitReverse), vX1_2PtDft_1);
-                        __vstore_reverse_bit((CVP) (pY3 + offsetBitReverse), vX1_2PtDft_2);
-                        __vstore_reverse_bit((CVP) (pY4 + offsetBitReverse), vX2_2PtDft_1);
-                        __vstore_reverse_bit((CVP) (pY5 + offsetBitReverse), vX2_2PtDft_2);
-                        __vstore_reverse_bit((CVP) (pY6 + offsetBitReverse), vX3_2PtDft_1);
-                        __vstore_reverse_bit((CVP) (pY7 + offsetBitReverse), vX3_2PtDft_2);
-                     }
-
-#ifdef CL7X_HE_CFLOAT_PTR_BUG
-                     myPY0 += (bitRevPoints << 1);
-                     myPY1 += (bitRevPoints << 1);
-                     myPY2 += (bitRevPoints << 1);
-                     myPY3 += (bitRevPoints << 1);
-                     myPY4 += (bitRevPoints << 1);
-                     myPY5 += (bitRevPoints << 1);
-                     myPY6 += (bitRevPoints << 1);
-                     myPY7 += (bitRevPoints << 1);
-
-                     pY0 = (cfloat *) myPY0;
-                     pY1 = (cfloat *) myPY1;
-                     pY2 = (cfloat *) myPY2;
-                     pY3 = (cfloat *) myPY3;
-                     pY4 = (cfloat *) myPY4;
-                     pY5 = (cfloat *) myPY5;
-                     pY6 = (cfloat *) myPY6;
-                     pY7 = (cfloat *) myPY7;
-
-#else
-                     pY0 += bitRevPoints;
-                     pY1 += bitRevPoints;
-                     pY2 += bitRevPoints;
-                     pY3 += bitRevPoints;
-                     pY4 += bitRevPoints;
-                     pY5 += bitRevPoints;
-                     pY6 += bitRevPoints;
-                     pY7 += bitRevPoints;
-#endif
-                  }
-                  __SE0_CLOSE();
-               }
-            }
+         if(numPointsPerDft >= 32){
+            pSrc = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pY : (cfloat *) pX;
+            pDst = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pX : (cfloat *) pY;
+            FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_radixPowOf2_exec_ci(handle, (FFTLIB_F32 *) pSrc,
+                                                                      (FFTLIB_F32 *) pWLocal, (FFTLIB_F32 *) pDst);
          }
          else if(numPointsPerDft == 16){
-
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
-            se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_TWID_PARAM_OFFSET));
-            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
-
-            pSrc = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pY : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pY : (cfloat *) pX;
-            pDst = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pX : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pX : (cfloat *) pY;
-
-            seCnt1    = numPointsPerDft >> 2;
-            seCnt2    = numPointsPerDft >> 4;
-            seCnt3    = (numPoints / numPointsPerDft) *  numChannels;
-
-            se1_param.DIM1  = seCnt1;
-            se1_param.ICNT2 = seCnt2;
-            se1_param.ICNT3 = seCnt3;
-            
-            __SE0_OPEN((void *) pSrc, se0_param);
-            __SE1_OPEN((void *) pWLocal, se1_param);
-            __SA0_OPEN(sa0_param);
-
-            /* 16 + trip_cnt * 6 */
-            for (k = 0; k < numPoints * numChannels; k += 16) {
-               vX_0    = c7x::strm_eng<0, CV>::get_adv();
-               vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-               vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
-               vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
-
-               vSum1  = vX_0 + vX_N_2;
-               vSum2  = vX_N_4 + vX_3N_4;
-               vDiff1 = vX_0 - vX_N_2;
-               vDiff2 = vX_N_4 - vX_3N_4;
-
-               vTwX1 = c7x::strm_eng<1, CV>::get_adv();
-               vTwX2 = c7x::strm_eng<1, CV>::get_adv();
-               vTwX3 = c7x::strm_eng<1, CV>::get_adv();
-
-               vX0Temp = vSum1 + vSum2;
-               vX1Temp = vDiff1 - __vcrot90sp_vv(vDiff2);
-               vX2Temp = vSum1 - vSum2;
-               vX3Temp = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-               vX0 = vX0Temp;
-               vX1 = __complex_multiply(vX1Temp, vTwX1);
-               vX2 = __complex_multiply(vX2Temp, vTwX2);
-               vX3 = __complex_multiply(vX3Temp, vTwX3);
-
-               __vpred tmp;
-               CVP     addr;
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-               __vstore_pred(tmp, addr, vX0);
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-               __vstore_pred(tmp, addr, vX2);
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-               __vstore_pred(tmp, addr, vX1);
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pSrc);
-               __vstore_pred(tmp, addr, vX3);
-            }
-
-            __SA0_CLOSE();
-            __SE0_CLOSE();
-            __SE1_CLOSE();
-
-            numLeadingZeros = __norm((int32_t) (bitRevPoints - 1)) + 1;
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP5_PARAM_OFFSET));
-
-            __SE0_OPEN((void *) (pSrc), se0_param);
-
-            for (uint32_t grp = 0U; grp < bitRevChannels; grp++) 
-            {
-               uint32_t grpOffset = grp * bitRevPoints;
-
-               pY0 = (cfloat *) (pDst + grpOffset);
-               pY1 = (cfloat *) (pDst + grpOffset + (0x40000000u >> numLeadingZeros));
-               pY2 = (cfloat *) (pDst + grpOffset + (0x80000000u >> numLeadingZeros));
-               pY3 = (cfloat *) (pDst + grpOffset + (0xC0000000u >> numLeadingZeros));
-
-               /* 10 + trip_cnt * 5 */
-               for (k = 0; k < (int32_t) (bitRevPoints >> 2); k += 4)
-               {
-                  offsetBitReverse = __bit_reverse(k) >> numLeadingZeros;
-
-                  vX_0    = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_4  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_N_2  = c7x::strm_eng<0, CV>::get_adv();
-                  vX_3N_4 = c7x::strm_eng<0, CV>::get_adv();
-
-                  vSum1  = vX_0 + vX_N_2;
-                  vSum2  = vX_N_4 + vX_3N_4;
-                  vDiff1 = vX_0 - vX_N_2;
-                  vDiff2 = vX_N_4 - vX_3N_4;
-
-                  vX0 = vSum1 + vSum2;
-                  vX1 = vDiff1 - __vcrot90sp_vv(vDiff2);
-                  vX2 = vSum1 - vSum2;
-                  vX3 = vDiff1 + __vcrot90sp_vv(vDiff2);
-
-                  __vstore_reverse_bit((CVP) (pY0 + offsetBitReverse), vX0);
-                  __vstore_reverse_bit((CVP) (pY1 + offsetBitReverse), vX1);
-                  __vstore_reverse_bit((CVP) (pY2 + offsetBitReverse), vX2);
-                  __vstore_reverse_bit((CVP) (pY3 + offsetBitReverse), vX3);
-               }
-            }
-            __SE0_CLOSE();
+            pSrc = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pY : (cfloat *) pX;
+            pDst = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pX : (cfloat *) pY;
+            FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec16_ci(handle, (FFTLIB_F32 *) pSrc, (FFTLIB_F32 *) pWLocal, (FFTLIB_F32 *) pDst);
          }
          else if(numPointsPerDft == 8){
-
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
-            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
-
-            pSrc = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pY : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pY : (cfloat *) pX;
-            pDst = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pX : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pX : (cfloat *) pY;
-
-            CV vec0, vec1, sum0, diff0, dj, lo, hi, p, m, vEven, vOdd;
-
-            c7x::uchar_vec ctrlId = c7x::uchar_vec(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31);
-
-            CV twid = CV(1,0, 0.7071,-0.7071, 0,-1, -0.7071,-0.7071);
-
-            __SE0_OPEN((void *) pSrc, se0_param);
-            __SA0_OPEN(sa0_param);
-
-            /* 33 + trip_cnt * 9 */
-            for(k=0; k < (numPoints * numChannels); k+=16)
-            {
-               /* unroll 1 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-               vec1    = c7x::strm_eng<0, CV>::get_adv();
-
-               sum0  = vec0 + vec1;
-               diff0 = vec0 - vec1;
-               dj    = __crot270(diff0);
-
-               lo = c7x::reinterpret<CV>(__permute_low_low(ctrlId, c7x::reinterpret<c7x::uchar_vec>(diff0),c7x::reinterpret<c7x::uchar_vec>(sum0)));
-               hi = c7x::reinterpret<CV>(__permute_high_high(ctrlId, c7x::reinterpret<c7x::uchar_vec>(dj),c7x::reinterpret<c7x::uchar_vec>(sum0)));
-
-               p = lo + hi;
-               m = lo - hi;
-
-               vEven = c7x::reinterpret<CV>(__permute_even_even_long(ctrlId, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
-               vOdd  = c7x::reinterpret<CV>(__permute_odd_odd_long(ctrlId, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
-
-               vOdd = vOdd * twid;
-
-               __vpred tmp;
-               CVP     addr;
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               __vstore_pred(tmp,addr, vEven + vOdd);
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               __vstore_pred(tmp,addr, vEven - vOdd);
-
-               /* unroll 2 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-               vec1    = c7x::strm_eng<0, CV>::get_adv();
-
-               sum0  = vec0 + vec1;
-               diff0 = vec0 - vec1;
-               dj    = __crot270(diff0);
-
-               lo = c7x::reinterpret<CV>(__permute_low_low(ctrlId, c7x::reinterpret<c7x::uchar_vec>(diff0),c7x::reinterpret<c7x::uchar_vec>(sum0)));
-               hi = c7x::reinterpret<CV>(__permute_high_high(ctrlId, c7x::reinterpret<c7x::uchar_vec>(dj),c7x::reinterpret<c7x::uchar_vec>(sum0)));
-
-               p = lo + hi;
-               m = lo - hi;
-
-               vEven = c7x::reinterpret<CV>(__permute_even_even_long(ctrlId, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
-               vOdd  = c7x::reinterpret<CV>(__permute_odd_odd_long(ctrlId, c7x::reinterpret<c7x::uchar_vec>(m),c7x::reinterpret<c7x::uchar_vec>(p)));
-
-               vOdd = vOdd * twid;
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               __vstore_pred(tmp,addr, vEven + vOdd);
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               __vstore_pred(tmp,addr, vEven - vOdd);
-            }
-            __SE0_CLOSE();
-            __SA0_CLOSE();
+            pSrc = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pY : (cfloat *) pX;
+            pDst = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pX : (cfloat *) pY;
+            FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec8_ci(handle, (FFTLIB_F32 *) pSrc, (FFTLIB_F32 *) pWLocal, (FFTLIB_F32 *) pDst);
          }
          else if(numPointsPerDft == 4){
-
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
-            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
-
-            pSrc = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pY : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pY : (cfloat *) pX;
-            pDst = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pX : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pX : (cfloat *) pY;
-
-            CV vec0, rVec0, sVec0, sum0, rsum0, sSum0, out;
-
-            c7x::uchar_vec cntrl = c7x::uchar_vec(16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
-
-            c7x::float_vec signVal = c7x::float_vec(1,1,1,1,-1,-1,-1,-1);
-            c7x::float_vec signVal2 = c7x::float_vec(1,1,-1,-1,1,1,-1,-1);
-            CV cw = CV(1,0, 1,0, 1,0, 0,-1);
-
-            __SE0_OPEN((void *) pSrc, se0_param);
-            __SA0_OPEN(sa0_param);
-
-            /* 24 + trip_cnt * 9 */
-            for(k=0; k < (numPoints * numChannels); k+=16)
-            {
-               /* unroll 1 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-
-               rVec0 = c7x::reinterpret<CV>(__permute_cntrl(cntrl,c7x::reinterpret<c7x::uchar_vec>(vec0)));
-
-               sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * signVal);
-
-               sum0 = rVec0 + sVec0;
-
-               sSum0 = sum0 * cw;
-               rsum0 = __swap(sSum0);
-
-               out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * signVal2) + rsum0;
-
-               __vpred tmp;
-               CVP     addr;
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               
-               __vstore_pred_reverse_bit(tmp,addr, out);
-
-               /* unroll 2 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-
-               rVec0 = c7x::reinterpret<CV>(__permute_cntrl(cntrl,c7x::reinterpret<c7x::uchar_vec>(vec0)));
-               sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * signVal);
-
-               sum0 = rVec0 + sVec0;
-
-               sSum0 = sum0 * cw;
-               rsum0 = __swap(sSum0);
-
-               out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * signVal2) + rsum0;
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               
-               __vstore_pred_reverse_bit(tmp,addr, out);
-
-               /* unroll 3 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-
-               rVec0 = c7x::reinterpret<CV>(__permute_cntrl(cntrl,c7x::reinterpret<c7x::uchar_vec>(vec0)));
-               sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * signVal);
-
-               sum0 = rVec0 + sVec0;
-
-               sSum0 = sum0 * cw;
-               rsum0 = __swap(sSum0);
-
-               out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * signVal2) + rsum0;
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               
-               __vstore_pred_reverse_bit(tmp,addr, out);
-
-               /* unroll 4 */
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-
-               rVec0 = c7x::reinterpret<CV>(__permute_cntrl(cntrl,c7x::reinterpret<c7x::uchar_vec>(vec0)));
-               sVec0 = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(vec0)) * signVal);
-
-               sum0 = rVec0 + sVec0;
-
-               sSum0 = sum0 * cw;
-               rsum0 = __swap(sSum0);
-
-               out = c7x::reinterpret<CV>((c7x::reinterpret<c7x::float_vec>(sSum0)) * signVal2) + rsum0;
-
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               
-               __vstore_pred_reverse_bit(tmp,addr, out);
-            }
-            __SE0_CLOSE();
-            __SA0_CLOSE();
+            pSrc = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pY : (cfloat *) pX;
+            pDst = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pX : (cfloat *) pY;
+            FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec4_ci(handle, (FFTLIB_F32 *) pSrc, (FFTLIB_F32 *) pWLocal, (FFTLIB_F32 *) pDst);
          }
          else if(numPointsPerDft == 2){
-            se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE_LOOP3_PARAM_OFFSET));
-            sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA_LOOP3_PARAM_OFFSET));
-
-            pSrc = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pY : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pY : (cfloat *) pX;
-            pDst = (numRadix5Stages > 0 && numRadix3Stages == 0) ? (cfloat *) pX : (numRadix3Stages > 0 && numRadix5Stages == 0) ? (cfloat *) pX : (cfloat *) pY;
-
-            c7x::float_vec signVal = c7x::float_vec(1,1,-1,-1,1,1,-1,-1);
-
-            CV vec0, rVec0, sVec0, out;
-
-            __SE0_OPEN((void *) pSrc, se0_param);
-            __SA0_OPEN(sa0_param);
-         
-            /* 7 + trip_cnt * 1 */
-            for(k=0; k < (numPoints * numChannels); k+=4)
-            {
-               vec0    = c7x::strm_eng<0, CV>::get_adv();
-
-               rVec0 = __swap(vec0);
-               sVec0 = c7x::reinterpret<CV>(c7x::reinterpret<c7x::float_vec>(vec0) * signVal);
-            
-               out = rVec0 + sVec0;
-
-               __vpred tmp;
-               CVP     addr;
-               tmp  = c7x::strm_agen<0, CV>::get_vpred();
-               addr = c7x::strm_agen<0, CV>::get_adv(pDst);
-               __vstore_pred(tmp,addr, out);
-            }
-            __SE0_CLOSE();
-            __SA0_CLOSE();
+            pSrc = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pY : (cfloat *) pX;
+            pDst = ((numRadix5Stages > 0) != (numRadix3Stages > 0)) ? (cfloat *) pX : (cfloat *) pY;
+            FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_exec2_ci(handle, (FFTLIB_F32 *) pSrc, (FFTLIB_F32 *) pWLocal, (FFTLIB_F32 *) pDst);
          }
       }
 
@@ -2709,23 +2913,20 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
 
          se0_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE0_RADIX3_REORDER_PARAM_OFFSET));
          sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX3_REORDER_PARAM_OFFSET));
+         sa1_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX3_REORDER_PARAM_OFFSET));
 
-         uint32_t loopCnt = ((numPoints / 3) * numChannels) / r3IterCnt;
+         uint32_t loopCnt = ((numPoints / 3) * numChannels) / r3Sa1IterCnt;
 
          CV      vecIn;
 
          __SE0_OPEN(pSrc, se0_param);
-         for (uint32_t iter = 0; iter < r3IterCnt; iter++) {
-            uint32_t offset = 0U, rem = iter, dim = r3Dim0;
-            for (idx = 0U; idx < r3DimCnt; idx++) {
-               offset += (rem % 3U) * dim;
-               rem /= 3U;
-               dim /= 3U;
-            }
-            offset += (r3TailIcnt != 0U) ? ((rem % r3TailIcnt) * r3TailDim) : 0U;
-            cfloat *pDstLocal = pDst + offset;
+         __SA1_OPEN(sa1_param);
+
+         for (uint32_t iterSa1 = 0; iterSa1 < r3Sa1IterCnt; iterSa1++) {
+            cfloat *pDstLocal = c7x::strm_agen<1, cfloat>::get_adv(pDst);
             __SA0_OPEN(sa0_param);
 
+            /* 1 + trip_cnt * 1 */
             for (uint32_t i = 0; i < loopCnt; i++) {
                vecIn = c7x::strm_eng<0, CV>::get_adv();
 
@@ -2738,6 +2939,7 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
             }
             __SA0_CLOSE();
          }
+         __SA1_CLOSE();
          __SE0_CLOSE();
       }
 
@@ -2747,51 +2949,47 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
          se1_param = *((__SE_TEMPLATE_v1 *) ((uint8_t *) pBlock + SE1_RADIX5_REORDER_PARAM_OFFSET));
          sa0_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA0_RADIX5_REORDER_PARAM_OFFSET));
          sa1_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA1_RADIX5_REORDER_PARAM_OFFSET));
+         sa2_param = *((__SA_TEMPLATE_v1 *) ((uint8_t *) pBlock + SA2_RADIX5_REORDER_PARAM_OFFSET));
 
          pSrc = (cfloat *) pX;
          pDst = (cfloat *) pY;
 
-         uint32_t loopCnt = ((numPoints / 5) * numChannels) / r5IterCnt;
+         uint32_t loopCnt = ((numPoints / 5) * numChannels) / r5Sa2IterCnt;
 
-         CV      vecIn;
-         cfloat  In;
-         cfloat *pDst1 = pDst + 4;
+         CV      vecIn0;
+         CV      vecIn1;
 
          __SE0_OPEN(pSrc, se0_param);
          __SE1_OPEN(pSrc + (numPoints / 5) * 4, se1_param);
-         for (uint32_t iter = 0; iter < r5IterCnt; iter++) {
-            uint32_t offset = 0U, rem = iter, dim = r5Dim0;
-            for (idx = 0U; idx < r5DimCnt; idx++) {
-               offset += (rem % 5U) * dim;
-               rem /= 5U;
-               dim /= 5U;
-            }
-            offset += (r5TailIcnt != 0U) ? ((rem % r5TailIcnt) * r5TailDim) : 0U;
-            cfloat  *pDstLocal   = pDst + offset;
-            cfloat  *pDstLocal1  = pDst1 + offset;
+         __SA2_OPEN(sa2_param);
+
+         for (uint32_t iterSa2 = 0; iterSa2 < r5Sa2IterCnt; iterSa2++) {
+            cfloat  *pDstLocal   = c7x::strm_agen<2, cfloat>::get_adv(pDst);
+            cfloat  *pDstLocal1  = pDstLocal + 4;
             __SA0_OPEN(sa0_param);
             __SA1_OPEN(sa1_param);
 
-            /* 2 + trip_cnt * 2 */
+            /* 1 + trip_cnt * 2 */
             for (uint32_t i = 0; i < loopCnt; i++) {
-               vecIn = c7x::strm_eng<0, CV>::get_adv();
-               In    = c7x::strm_eng<1, cfloat>::get_adv();
+               vecIn0 = c7x::strm_eng<0, CV>::get_adv();
+               vecIn1 = c7x::strm_eng<1, CV>::get_adv();
 
                __vpred tmp;
                CVP     addr;
                tmp  = c7x::strm_agen<0, CV>::get_vpred();
                addr = c7x::strm_agen<0, CV>::get_adv(pDstLocal);
-               __vstore_pred(tmp, addr, vecIn);
+               __vstore_pred(tmp, addr, vecIn0);
 
                __vpred ftmp;
-               cfloat *faddr;
-               ftmp  = c7x::strm_agen<1, cfloat>::get_vpred();
-               faddr = c7x::strm_agen<1, cfloat>::get_adv(pDstLocal1);
-               __vstore_pred(ftmp, faddr, In);
+               CVP     faddr;
+               ftmp  = c7x::strm_agen<1, CV>::get_vpred();
+               faddr = c7x::strm_agen<1, CV>::get_adv(pDstLocal1);
+               __vstore_pred(ftmp, faddr, vecIn1);
             }
             __SA0_CLOSE();
             __SA1_CLOSE();
          }
+         __SA2_CLOSE();
 
          __SE0_CLOSE();
          __SE1_CLOSE();
@@ -2799,59 +2997,3 @@ FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_kernel(FFTLIB_F32           *pX,
    }
    return (status);
 }
-
-#if (!defined(FFTLIB_REMOVE_CHECK_PARAMS) && !defined(FFTLIB_FFT1DBATCHED_I32FC_C32FC_O32FC_REMOVE_CHECK_PARAMS)) ||   \
-    (defined(FFTLIB_CHECK_PARAMS)) || (defined(FFTLIB_FFT1DBATCHED_I32FC_C32FC_O32FC_CHECK_PARAMS))
-
-FFTLIB_STATUS FFTLIB_fft1dBatched_i32fc_c32fc_o32fc_checkParams(FFTLIB_F32           *pX,
-                                                                FFTLIB_bufParams1D_t *bufParamsX,
-                                            FFTLIB_F32           *pW,
-                                                                FFTLIB_bufParams1D_t *bufParamsW,
-                                                                FFTLIB_F32           *pY,
-                                                                FFTLIB_bufParams1D_t *bufParamsY,
-                                                                uint32_t              numPoints,
-                                                                uint32_t              numChannels,
-                                                                void                 *pBlock)
-{
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL) || (pBlock == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if (bufParamsX->dim_x != bufParamsY->dim_x) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if (bufParamsW->dim_x != numPoints * 2) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != FFTLIB_FLOAT32) || (bufParamsW->data_type != FFTLIB_FLOAT32) ||
-            (bufParamsY->data_type != FFTLIB_FLOAT32)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else if (((uint64_t) pX) & 0xFu) {               /* pX must be 16-byte aligned for a */
-      status = FFTLIB_ERR_NOT_ALIGNED_PTRS_STRIDES; /* streaming engine
-                                                       configuration */
-   }
-   else {
-      /* Check if number of pts is a power of 2 || power of 3 || power of 5 */
-      uint32_t temp = numPoints;
-      uint32_t i;
-
-      for (i = 0; i < 32U && (temp % 5U == 0U); ++i) {
-         temp /= 5U;
-      }
-      for (i = 0; i < 32U && (temp % 3U == 0U); ++i) {
-         temp /= 3U;
-      }
-      for (i = 0; i < 32U && (temp % 2U == 0U); ++i) {
-         temp /= 2U;
-      }
-
-      if (temp != 1) {
-         status = FFTLIB_ERR_INVALID_DIMENSION; // Has prime factors other than 2, 3 and 5
-      }
-   }
-   return (status);
-}
-
-#endif

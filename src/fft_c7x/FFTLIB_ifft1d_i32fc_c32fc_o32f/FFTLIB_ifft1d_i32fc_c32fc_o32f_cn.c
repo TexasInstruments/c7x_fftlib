@@ -2,31 +2,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "FFTLIB_ifft1d_i32fc_c32fc_o32f_cn.h"
+#include "FFTLIB_ifft1d_i32fc_c32fc_o32f_priv.h"
 
 FFTLIB_STATUS
-FFTLIB_ifft1d_i32fc_c32fc_o32f_cn(FFTLIB_F32           *pX,
-                                  FFTLIB_bufParams1D_t *bufParamsX,
-                                  FFTLIB_F32           *pW,
-                                  FFTLIB_bufParams1D_t *bufParamsW,
-                                  FFTLIB_F32           *pXFFT,
-                                  FFTLIB_bufParams1D_t *bufParamsXFFT,
-                                  FFTLIB_F32           *pSf,
-                                  FFTLIB_bufParams1D_t *bufParamsSf,
-                                  FFTLIB_F32           *pY,
-                                  FFTLIB_bufParams1D_t *bufParamsY)
+FFTLIB_ifft1d_i32fc_c32fc_o32f_exec_cn(FFTLIB_kernelHandle handle,
+                                       FFTLIB_F32         *pX,
+                                       FFTLIB_F32         *pW,
+                                       FFTLIB_F32         *pXFFT,
+                                       FFTLIB_F32         *pSf,
+                                       FFTLIB_F32         *pY)
 {
-   FFTLIB_STATUS        status = FFTLIB_SUCCESS;
-   uint32_t             numPoints;
-   FFTLIB_bufParams1D_t bufParamsX_FFT;
+   FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *pKerPrivArgs = (FFTLIB_ifft1d_i32fc_c32fc_o32f_PrivArgs *) handle;
+   FFTLIB_STATUS status = FFTLIB_SUCCESS;
+   uint32_t      numPoints;
 
-#ifdef FFTLIB_CHECK_PARAMS
-   status = FFTLIB_ifft1d_i32fc_c32fc_o32f_checkParams_cn(pX, bufParamsX, pW, bufParamsW, pY, bufParamsY);
-   if (status == FFTLIB_SUCCESS)
-#endif
    {
-      numPoints            = bufParamsX->dim_x;
-      bufParamsX_FFT.dim_x = numPoints;
+      numPoints            = pKerPrivArgs->numPoints;
       uint32_t i           = 0;
       float    var0Real    = 0.0f;
       float    var0Imag    = 0.0f;
@@ -71,50 +62,8 @@ FFTLIB_ifft1d_i32fc_c32fc_o32f_cn(FFTLIB_F32           *pX,
       /*    printf ("%.2f ", pXFFT[i]); */
       /* } */
 
-      FFTLIB_ifft1d_i32fc_c32fc_o32fc_cn(pXFFT, &bufParamsX_FFT, pW, &bufParamsX_FFT, pY, &bufParamsX_FFT);
+      FFTLIB_ifft1d_i32fc_c32fc_o32fc_exec_cn((FFTLIB_kernelHandle) &pKerPrivArgs->fftPrivArgs, pXFFT, pW, pY);
    }
 
-   return (status);
-}
-
-FFTLIB_STATUS
-FFTLIB_ifft1d_i32fc_c32fc_o32f_checkParams_cn(FFTLIB_F32           *pX,
-                                              FFTLIB_bufParams1D_t *bufParamsX,
-                                              FFTLIB_F32           *pW,
-                                              FFTLIB_bufParams1D_t *bufParamsW,
-                                              FFTLIB_F32           *pY,
-                                              FFTLIB_bufParams1D_t *bufParamsY)
-{
-   FFTLIB_STATUS status = FFTLIB_SUCCESS;
-
-   if ((pX == NULL) || (pW == NULL) || (pY == NULL)) {
-      status = FFTLIB_ERR_NULL_POINTER;
-   }
-   else if (bufParamsX->dim_x != bufParamsW->dim_x || bufParamsX->dim_x != bufParamsY->dim_x) {
-      status = FFTLIB_ERR_INVALID_DIMENSION;
-   }
-   else if ((bufParamsX->data_type != FFTLIB_FLOAT32) || (bufParamsW->data_type != FFTLIB_FLOAT32) ||
-            (bufParamsY->data_type != FFTLIB_FLOAT32)) {
-      status = FFTLIB_ERR_INVALID_TYPE;
-   }
-   else {
-      /* Check if numPoints is a product of {2, 3, 5} */
-      uint32_t temp = bufParamsX->dim_x / 2U;
-      uint32_t i;
-
-      for (i = 0U; i < 32U && (temp % 5U == 0U); ++i) {
-         temp /= 5U;
-      }
-      for (i = 0U; i < 32U && (temp % 3U == 0U); ++i) {
-         temp /= 3U;
-      }
-      for (i = 0U; i < 32U && (temp % 2U == 0U); ++i) {
-         temp /= 2U;
-      }
-
-      if (temp != 1U) {
-         status = FFTLIB_ERR_INVALID_DIMENSION;
-      }
-   }
    return (status);
 }

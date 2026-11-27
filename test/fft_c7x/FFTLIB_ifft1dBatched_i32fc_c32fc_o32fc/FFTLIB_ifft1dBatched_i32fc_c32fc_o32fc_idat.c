@@ -2213,6 +2213,39 @@ static ifft1d_testParams_t testParams[] = {
     },
 #endif
 
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 183))
+    {
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
+        1,                   // numChannels
+        78125,               // numPoints
+        183,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 184))
+    {
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
+        1,                   // numChannels
+        32,                  // numPoints
+        184,                 // test ID
+    },
+#endif
+
+#if (defined(ALL_TEST_CASES) || (TEST_CATEGORY == 200) || (TEST_CATEGORY == 100) || (TEST_CASE == 185))
+    {
+        RANDOM_SIGNED,       // test pattern
+        NULL,                // randomIn
+        NULL,                // randomOut
+        1,                   // numChannels
+        16,                  // numPoints
+        185,                 // test ID
+    },
+#endif
+
 };
 
 /*
